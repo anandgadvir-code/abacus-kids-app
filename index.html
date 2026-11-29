@@ -6903,6 +6903,7 @@
       document.getElementById("filter-pills-bar").style.display = "none";
       renderHeaderStatus();
       renderPrincipalPanelView();
+      autoSyncGrStudentsFromErp();
       syncUdiseAccountsFromSupabase().then(function() {
         if (appState.section === "principal" && appSession.principalTab === "teachers") {
           renderPrincipalPanelView();
@@ -6914,6 +6915,64 @@
       appSession.principalTab = tab;
       playTone("pop");
       renderPrincipalPanelView();
+    }
+
+    async function autoSyncGrStudentsFromErp() {
+      try {
+        var principal = appSession.principalObj || {};
+        var udise = String(principal.udise_code || "").trim();
+        var schoolId = String(getActiveSchoolId() || "").trim();
+        if (udise !== "08150803535" && schoolId !== "gr-children-academy") return;
+
+        var grUrl = "https://xcryclsgalfhrooqovcn.supabase.co";
+        var grKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhjcnljbHNnYWxmaHJvb3FvdmNuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQzMTM1NDUsImV4cCI6MjEwOTg4OTU0NX0.sAfZhjSEf_kp_e6Xs0YKmEx1dz3ePv7gxFjKAaU6gJs";
+        var grResp = await fetch(grUrl + "/rest/v1/students?select=admission_no,student_name,class_id,status&status=eq.active&class_id=in.(grca-class-nursery,grca-class-lkg,grca-class-ukg)", {
+          headers: { "apikey": grKey, "Authorization": "Bearer " + grKey }
+        });
+        if (!grResp.ok) return;
+        var grStudents = await grResp.json();
+        if (!Array.isArray(grStudents) || grStudents.length === 0) return;
+
+        var existing = await supabaseRest("/kids_students?udise_code=eq.08150803535&select=login_id");
+        var existingSet = {};
+        if (Array.isArray(existing)) {
+          existing.forEach(function(r) { existingSet[String(r.login_id).trim()] = true; });
+        }
+
+        var classMap = {
+          "grca-class-nursery": "Nursery",
+          "grca-class-lkg": "LKG",
+          "grca-class-ukg": "UKG"
+        };
+        var toInsert = [];
+        grStudents.forEach(function(s) {
+          var lid = String(s.admission_no || "").trim();
+          if (lid && !existingSet[lid] && classMap[s.class_id]) {
+            toInsert.push({
+              login_id: lid,
+              password_hash: "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4",
+              student_name: s.student_name,
+              student_class: classMap[s.class_id],
+              school_id: "gr-children-academy",
+              school_name: "GR Children Academy",
+              udise_code: "08150803535",
+              points: 0,
+              stars: 0,
+              badges: [],
+              tasks_completed: []
+            });
+          }
+        });
+
+        if (toInsert.length > 0) {
+          await supabaseRest("/kids_students", { method: "POST", body: toInsert });
+          if (typeof showToast === "function") {
+            showToast(toInsert.length + " new GR students auto-synced!", "success");
+          }
+        }
+      } catch (err) {
+        console.log("GR Auto-Sync note:", err.message || err);
+      }
     }
 
     function renderPrincipalPanelView() {
