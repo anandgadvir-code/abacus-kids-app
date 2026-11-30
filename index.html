@@ -34343,7 +34343,7 @@ function setNurseryNumSubTab(st) {
           if (studentSubmission) {
             html += '  <div style="background:#E8F5E9; border:2px solid #81C784; border-radius:14px; padding:12px 14px; margin:10px 0; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">';
             html += '    <div style="font-size:13px; font-weight:900; color:#1B5E20; display:flex; align-items:center; gap:6px;">';
-            html += '      <span>✅ Homework Completed!</span>';
+            html += '      <span>✅ Homework Submitted & Sent to Teacher!</span>';
             html += '      <span style="font-size:11px; background:#C8E6C9; color:#2E7D32; padding:2px 8px; border-radius:8px; font-weight:800;">+30 Pts Earned</span>';
             html += '    </div>';
             html += '    <button class="btn-play-hw btn-practice-again" onclick="safeAction(function(){ startAssignedHomework(\'' + hw.id + '\', true); })" style="background:#2E7D32; color:#FFF; border:none; padding:8px 14px; border-radius:10px; font-size:12px; font-weight:900; cursor:pointer; display:flex; align-items:center; gap:6px;">🎮 Practice Again (No Extra Points)</button>';
@@ -34367,7 +34367,7 @@ function setNurseryNumSubTab(st) {
               myRankText = ' &nbsp;•&nbsp; 🏆 Your Position: <strong>#' + (myIdx + 1) + ' / ' + clsList.length + '</strong>';
             }
           } catch(e) {}
-          html += '    📈 Live Class Progress: <strong>' + doneCount + ' / ' + Math.max(totalStudents, doneCount) + ' Students Completed</strong>' + myRankText;
+          if (totalStudents === 0 && !window._stuRosterSyncedOnce) { window._stuRosterSyncedOnce = true; syncSchoolStudentsFromSupabase(schoolId).then(function(){ if (typeof renderStudentHome === 'function') renderStudentHome(); }).catch(function(){}); } html += '    📈 Live Class Progress: <strong>' + doneCount + ' / ' + Math.max(totalStudents, doneCount) + ' Students Completed</strong>' + myRankText;
           html += '  </div>';
 
           html += '</div>';
