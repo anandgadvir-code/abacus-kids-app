@@ -4606,8 +4606,49 @@
       return getAllClassTeachers(schoolId);
     }
 
-    async function syncSubmissionsFromSupabase(schoolId) {
+    async function syncSchoolStudentsFromSupabase(schoolId) {
       schoolId = schoolId || getActiveSchoolId();
+      var normSchool = resolveHomeworkSchoolId(schoolId);
+      try {
+        var query = "/kids_students?select=id,login_id,student_name,student_class,school_id,udise_code,points,stars,badges";
+        if (normSchool === "the-abacus-academy") {
+          query += "&or=(udise_code.eq.08150803534,school_id.eq.the-abacus-academy,school_id.eq.abacus)";
+        } else if (normSchool === "gr_academy") {
+          query += "&or=(udise_code.eq.08150803535,school_id.eq.gr-children-academy,school_id.eq.gr_academy)";
+        } else {
+          query += "&school_id=eq." + encodeURIComponent(schoolId);
+        }
+        var res = await supabaseRest(query);
+        if (Array.isArray(res)) {
+          var mapped = res.map(function(r) {
+            return {
+              student_id: String(r.login_id || r.id || "").trim(),
+              db_id: String(r.id || "").trim(),
+              login_id: String(r.login_id || "").trim(),
+              admission_no: String(r.login_id || "").trim(),
+              student_name: r.student_name || "Student",
+              class_name: r.student_class || "",
+              total_points: Number(r.points) || 0,
+              stars: Number(r.stars) || 0,
+              badges: Array.isArray(r.badges) && r.badges.length > 0 ? r.badges : ["Welcome Explorer 🌟"]
+            };
+          });
+          DEFAULT_SCHOOL_STUDENTS[schoolId] = mapped;
+          DEFAULT_SCHOOL_STUDENTS[normSchool] = mapped;
+          if (normSchool === "gr_academy") {
+            DEFAULT_SCHOOL_STUDENTS["gr-children-academy"] = mapped;
+          }
+          return mapped;
+        }
+      } catch (err) {
+        console.log("Supabase students roster sync note:", err.message || err);
+      }
+      return DEFAULT_SCHOOL_STUDENTS[schoolId] || [];
+    }
+
+    async function syncSubmissionsFromSupabase(schoolId) {
+      schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
+      syncSchoolStudentsFromSupabase(schoolId).catch(function(){});
       try {
         var res = await supabaseRest("/kids_homework_submissions?school_id=eq." + encodeURIComponent(schoolId));
         if (Array.isArray(res)) {
@@ -4737,7 +4778,7 @@
       var students = getStudentsForClass(className, schoolId);
 
       return students.map(function(s) {
-        var sub = hw ? getStudentHomeworkSubmission(s.student_id, hw.id, schoolId) : null;
+        var sub = hw ? (getStudentHomeworkSubmission(s.student_id, hw.id, schoolId) || (s.db_id ? getStudentHomeworkSubmission(s.db_id, hw.id, schoolId) : null)) : null;
         var completed = !!sub;
         return {
           student_id: s.student_id,
@@ -6159,6 +6200,17 @@
       appSession.teacherTab = tab;
       playTone("pop");
       renderTeacherPanelView();
+      if (tab === "report" || tab === "ranking") {
+        var sid = getActiveSchoolId();
+        Promise.all([
+          syncSchoolStudentsFromSupabase(sid),
+          syncSubmissionsFromSupabase(sid)
+        ]).then(function() {
+          if (appSession.type === "teacher" && appSession.teacherTab === tab) {
+            renderTeacherPanelView();
+          }
+        }).catch(function(){});
+      }
     }
 
     function switchTeacherClass(cls) {
@@ -34306,7 +34358,16 @@ function setNurseryNumSubTab(st) {
 
           // Live completion counter
           html += '  <div style="font-size:11px; font-weight:800; color:#2E7D32; margin-bottom:6px; text-align:center;">';
-          html += '    📈 Live Class Progress: <strong>' + doneCount + ' / ' + totalStudents + ' Students Completed</strong>';
+          var myRankText = '';
+          try {
+            var clsList = getStudentsForClass(cls, schoolId).slice().sort(function(a, b) { return (b.total_points || 0) - (a.total_points || 0); });
+            var myLid = String((appSession.studentObj && (appSession.studentObj.login_id || appSession.studentObj.student_id)) || '').trim();
+            var myIdx = clsList.findIndex(function(st) { return String(st.login_id || st.student_id).trim() === myLid; });
+            if (myIdx >= 0 && clsList.length > 0) {
+              myRankText = ' &nbsp;•&nbsp; 🏆 Your Position: <strong>#' + (myIdx + 1) + ' / ' + clsList.length + '</strong>';
+            }
+          } catch(e) {}
+          html += '    📈 Live Class Progress: <strong>' + doneCount + ' / ' + Math.max(totalStudents, doneCount) + ' Students Completed</strong>' + myRankText;
           html += '  </div>';
 
           html += '</div>';
