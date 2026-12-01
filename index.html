@@ -6818,7 +6818,7 @@
       var teacherMobile = teacher.teacher_mobile || teacher.mobile || "";
 
       var targetMod = getCurriculumModulesForClass(normalizedClass).find(function(m) { return m.key === moduleKey; });
-      var attachmentGameId = targetMod ? ("game:" + targetMod.section + ":" + targetMod.tab) : (moduleKey ? ("game:" + moduleKey) : null);
+      var attachmentGameId = moduleKey ? ("game:" + moduleKey) : (targetMod ? ("game:" + targetMod.section + ":" + targetMod.tab) : null);
 
       var gContainer = document.getElementById("teacher-hw-granular-container");
       var isGranular = gContainer && gContainer.style.display !== "none";
@@ -6841,8 +6841,13 @@
         }
         var gInfo = (typeof getGranularHomeworkInfo === "function") ? getGranularHomeworkInfo(attachmentGameId) : null;
         if (gInfo && gInfo.label) {
-          title = subject + ": " + gInfo.label;
-          instructions = "Practice " + gInfo.label + " (" + (toVal - fromVal + 1) + " Qs). Complete the quiz to earn stars!";
+          if (gInfo.subName) {
+            title = subject + ": " + gInfo.label;
+            instructions = "Practice " + gInfo.label + " (" + (toVal - fromVal + 1) + " Qs). Complete the quiz to earn stars!";
+          } else if (gInfo.rangeText) {
+            title = chosenTopic.title + " (" + gInfo.rangeText + ")";
+            instructions = "Practice " + chosenTopic.title + " (" + gInfo.rangeText + " - " + (toVal - fromVal + 1) + " Qs). Complete the quiz to earn stars!";
+          }
         }
       }
 
@@ -8196,7 +8201,7 @@
       var instructions = "Please complete the " + chosenTopic.title + " assignment for " + cls + " Class. Review the lessons carefully and practice daily.";
       var moduleKey = chosenTopic.module_key || (topicSelect && topicSelect.options[topicSelect.selectedIndex] ? topicSelect.options[topicSelect.selectedIndex].getAttribute("data-module-key") : "") || "";
       var rawDueDate = dateInput ? dateInput.value.trim() : "";
-      var dueDate = (/^d{4}-d{2}-d{2}$/.test(rawDueDate)) ? rawDueDate : getTodayIstDateString();
+      var dueDate = (/^\d{4}-\d{2}-\d{2}$/.test(rawDueDate)) ? rawDueDate : getTodayIstDateString();
 
       var resolvedSchoolId = resolveHomeworkSchoolId(principal.school_id || principal.udise_code || schoolId || getActiveSchoolId());
       var normalizedClass = normalizeAssignedClass(cls);
@@ -8208,7 +8213,7 @@
       var principalMobile = principal.mobile || "";
 
       var targetMod = getCurriculumModulesForClass(normalizedClass).find(function(m) { return m.key === moduleKey; });
-      var attachmentGameId = targetMod ? ("game:" + targetMod.section + ":" + targetMod.tab) : (moduleKey ? ("game:" + moduleKey) : null);
+      var attachmentGameId = moduleKey ? ("game:" + moduleKey) : (targetMod ? ("game:" + targetMod.section + ":" + targetMod.tab) : null);
 
       var gContainer = document.getElementById("principal-hw-granular-container");
       var isGranular = gContainer && gContainer.style.display !== "none";
@@ -8231,8 +8236,13 @@
         }
         var gInfo = (typeof getGranularHomeworkInfo === "function") ? getGranularHomeworkInfo(attachmentGameId) : null;
         if (gInfo && gInfo.label) {
-          title = subject + ": " + gInfo.label;
-          instructions = "Practice " + gInfo.label + " (" + (toVal - fromVal + 1) + " Qs). Complete the quiz to earn stars!";
+          if (gInfo.subName) {
+            title = subject + ": " + gInfo.label;
+            instructions = "Practice " + gInfo.label + " (" + (toVal - fromVal + 1) + " Qs). Complete the quiz to earn stars!";
+          } else if (gInfo.rangeText) {
+            title = chosenTopic.title + " (" + gInfo.rangeText + ")";
+            instructions = "Practice " + chosenTopic.title + " (" + gInfo.rangeText + " - " + (toVal - fromVal + 1) + " Qs). Complete the quiz to earn stars!";
+          }
         }
       }
 
