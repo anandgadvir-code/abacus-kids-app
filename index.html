@@ -33198,9 +33198,7 @@ var DATA_UKG_MATH_ADDITION = [
       lineDrawingState.currentPos = { x: sx, y: sy };
 
       try {
-        if (card.setPointerCapture && e.pointerId !== undefined) {
-          card.setPointerCapture(e.pointerId);
-        }
+        // Pointer capture disabled for smooth mobile touch matching
       } catch (err) {}
 
       updateMatchingSvgLines();
@@ -33345,11 +33343,21 @@ var DATA_UKG_MATH_ADDITION = [
           speak(speechText, "hi-IN");
           updateMatchingSvgLines();
           updateMatchedCardStyles();
-          if (lineDrawingState.matchedPairs.length >= 4) {
-            triggerConfetti();
-            addStar("🎉 सभी 4 मिलान सही!", "शाबाश! सभी अक्षर सही मिलाए!", "hi-IN");
+          if (appSession.focusedHomeworkQuiz && typeof handleQuizAnswerSubmit === "function") {
+          handleQuizAnswerSubmit(true, { silent: true, skipAdvance: true });
+        }
+
+        if (lineDrawingState.matchedPairs.length >= 4) {
+          triggerConfetti();
+          addStar("🎉 सभी 4 मिलान सही!", "शाबाश! सभी अक्षर सही मिलाए!", "hi-IN");
+          setTimeout(function() {
+            lineDrawingState.matchedPairs = [];
+            lineDrawingState.selectedDot = null;
+            lineDrawingState.isDrawing = false;
+            appState.nurseryHindiMatchSetIndex = (appState.nurseryHindiMatchSetIndex || 0) + 1;
             renderCurrentView();
-          }
+          }, 900);
+        }
         } else {
           playTone("wrong");
           triggerWrongLine(leftDot, rightDot);
@@ -33379,10 +33387,20 @@ var DATA_UKG_MATH_ADDITION = [
         updateMatchingSvgLines();
         updateMatchedCardStyles();
 
+        if (appSession.focusedHomeworkQuiz && typeof handleQuizAnswerSubmit === "function") {
+          handleQuizAnswerSubmit(true, { silent: true, skipAdvance: true });
+        }
+
         if (lineDrawingState.matchedPairs.length >= 4) {
           triggerConfetti();
           addStar("🎉 All 4 Matched!", "Awesome! All 4 letters matched correctly!", "en-IN");
-          renderCurrentView();
+          setTimeout(function() {
+            lineDrawingState.matchedPairs = [];
+            lineDrawingState.selectedDot = null;
+            lineDrawingState.isDrawing = false;
+            appState.nurseryAbcMatchSetIndex = (appState.nurseryAbcMatchSetIndex || 0) + 1;
+            renderCurrentView();
+          }, 900);
         }
       } else {
         playTone("wrong");
@@ -34894,7 +34912,7 @@ function setNurseryNumSubTab(st) {
           html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + subVoice + '\', \'en-IN\'); })" style="font-size: 14px; font-weight: 800; color: #1565C0; text-align: center; margin-bottom: 8px;">' + subTitle + ' 🔊</div>';
 
           // Matching Board Container with touch-action: none for zero page scrolling
-          html += '<div id="matching-board" class="matching-board-container">';
+          html += '<div id="matching-board" class="matching-board-container" style="touch-action: none; user-select: none; -webkit-user-select: none;">';
           html += '  <svg id="matching-svg" class="matching-svg-layer"></svg>';
           html += '  <div class="matching-cols-wrap">';
 
@@ -35303,7 +35321,7 @@ function setNurseryNumSubTab(st) {
 
           html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + matchTitle + '\', \'en-IN\'); })" style="font-size:14px;font-weight:800;color:#1565C0;text-align:center;margin-bottom:8px;">' + matchTitle + ' 🔊</div>';
 
-          html += '<div id="matching-board" class="matching-board-container">';
+          html += '<div id="matching-board" class="matching-board-container" style="touch-action: none; user-select: none; -webkit-user-select: none;">';
           html += '  <svg id="matching-svg" class="matching-svg-layer"></svg>';
           html += '  <div class="matching-cols-wrap">';
 
@@ -35912,7 +35930,7 @@ function setNurseryNumSubTab(st) {
           autoSpeak(matchPicCacheKey, matchPicTitle, "hi-IN");
 
           html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + matchPicTitle + '\', \'hi-IN\'); })" style="font-size: 14px; font-weight: 800; color: #C2185B; text-align: center; margin-bottom: 8px;">' + matchPicTitle + ' 🔊</div>';
-          html += '<div id="matching-board" class="matching-board-container">';
+          html += '<div id="matching-board" class="matching-board-container" style="touch-action: none; user-select: none; -webkit-user-select: none;">';
           html += '  <svg id="matching-svg" class="matching-svg-layer"></svg>';
           html += '  <div class="matching-cols-wrap">';
 
@@ -35977,7 +35995,7 @@ function setNurseryNumSubTab(st) {
           autoSpeak(matchSameCacheKey, matchSameTitle, "hi-IN");
 
           html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + matchSameTitle + '\', \'hi-IN\'); })" style="font-size: 14px; font-weight: 800; color: #1565C0; text-align: center; margin-bottom: 8px;">' + matchSameTitle + ' 🔊</div>';
-          html += '<div id="matching-board" class="matching-board-container">';
+          html += '<div id="matching-board" class="matching-board-container" style="touch-action: none; user-select: none; -webkit-user-select: none;">';
           html += '  <svg id="matching-svg" class="matching-svg-layer"></svg>';
           html += '  <div class="matching-cols-wrap">';
 
@@ -36866,7 +36884,7 @@ function setNurseryNumSubTab(st) {
           autoSpeak(matchPicCacheKey, matchPicTitle, "hi-IN");
 
           html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + matchPicTitle + '\', \'hi-IN\'); })" style="font-size: 14px; font-weight: 800; color: #C2185B; text-align: center; margin-bottom: 8px;">' + matchPicTitle + ' 🔊</div>';
-          html += '<div id="matching-board" class="matching-board-container">';
+          html += '<div id="matching-board" class="matching-board-container" style="touch-action: none; user-select: none; -webkit-user-select: none;">';
           html += '  <svg id="matching-svg" class="matching-svg-layer"></svg>';
           html += '  <div class="matching-cols-wrap">';
 
@@ -36931,7 +36949,7 @@ function setNurseryNumSubTab(st) {
           autoSpeak(matchSameCacheKey, matchSameTitle, "hi-IN");
 
           html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + matchSameTitle + '\', \'hi-IN\'); })" style="font-size: 14px; font-weight: 800; color: #1565C0; text-align: center; margin-bottom: 8px;">' + matchSameTitle + ' 🔊</div>';
-          html += '<div id="matching-board" class="matching-board-container">';
+          html += '<div id="matching-board" class="matching-board-container" style="touch-action: none; user-select: none; -webkit-user-select: none;">';
           html += '  <svg id="matching-svg" class="matching-svg-layer"></svg>';
           html += '  <div class="matching-cols-wrap">';
 
