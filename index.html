@@ -6967,6 +6967,26 @@
       appSession.principalTab = tab;
       playTone("pop");
       renderPrincipalPanelView();
+      if (tab === "homework" || tab === "summary") {
+        var sid = getActiveSchoolId();
+        var normSid = (typeof resolveHomeworkSchoolId === "function") ? resolveHomeworkSchoolId(sid) : sid;
+        var hwPromise = supabaseRest("/kids_homework?school_id=eq." + encodeURIComponent(normSid) + "&order=created_at.desc")
+          .then(function(res) {
+            if (Array.isArray(res)) {
+              saveAllHomeworkList(sid, res);
+              if (normSid !== sid) saveAllHomeworkList(normSid, res);
+            }
+          }).catch(function(){});
+        Promise.all([
+          hwPromise,
+          (typeof syncSchoolStudentsFromSupabase === "function") ? syncSchoolStudentsFromSupabase(sid).catch(function(){}) : Promise.resolve(),
+          (typeof syncSubmissionsFromSupabase === "function") ? syncSubmissionsFromSupabase(sid).catch(function(){}) : Promise.resolve()
+        ]).then(function() {
+          if (appSession.type === "principal" && appSession.principalTab === tab) {
+            renderPrincipalPanelView();
+          }
+        }).catch(function(){});
+      }
     }
 
     async function autoSyncGrStudentsFromErp() {
