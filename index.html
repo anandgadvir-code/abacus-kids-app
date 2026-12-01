@@ -4296,6 +4296,12 @@
       if (key === "lkg_shabda_nirman") return "lkg_hindi_words";
       if (key.indexOf("lkg_evs") === 0) return "lkg_evs";
       if (key === "lkg_gk_quiz") return "lkg_gk";
+      if (key.indexOf("ukg_gram_") === 0) return "ukg_grammar";
+      if (key.indexOf("ukg_phonics_4let_") === 0) return "ukg_4let";
+      if (key === "ukg_eng_world_days") return "ukg_eng_world";
+      if (key === "ukg_math_addition" || key === "ukg_math_subtraction") return "ukg_math";
+      if (key.indexOf("ukg_evs_") === 0) return "ukg_evs";
+      if (key === "ukg_gk_quiz") return "ukg_gk";
 
       // Check UKG Hindi Separate Modules
       if (key === "ukg_hindi_bina_matra" || key.indexOf("bina_matra") !== -1 || title.indexOf("बिना मात्रा") !== -1 || title.indexOf("bina matra") !== -1) {
@@ -4345,6 +4351,12 @@
       if (type === "lkg_hindi_words") return 50;
       if (type === "lkg_evs") return 20;
       if (type === "lkg_gk") return 100;
+      if (type === "ukg_grammar") return 25;
+      if (type === "ukg_4let") return 20;
+      if (type === "ukg_eng_world") return 15;
+      if (type === "ukg_math") return 20;
+      if (type === "ukg_evs") return 20;
+      if (type === "ukg_gk") return 150;
       if (type === "hindi_bina_matra") return (typeof DATA_LKG_HINDI_WORDS !== "undefined" ? (DATA_LKG_HINDI_WORDS.words_2.length + DATA_LKG_HINDI_WORDS.words_3.length + DATA_LKG_HINDI_WORDS.words_4.length + DATA_LKG_HINDI_WORDS.words_5.length) : 100);
       if (type === "hindi_vilom") return (typeof DATA_HINDI_VILOM !== "undefined" ? DATA_HINDI_VILOM.length : 20);
       if (type === "hindi_paheli") return (typeof DATA_HINDI_PAHELI !== "undefined" ? DATA_HINDI_PAHELI.length : 15);
@@ -6339,17 +6351,23 @@
         "English": {
           label: "📚 English / Phonics",
           topics: (cls === "UKG") ? [
-            { title: "English: 3-Letter CVC Phonics Words (A, E, I, O, U)", module_key: "ukg_phonics_cvc" },
-            { title: "Grammar: Use of Is / Am / Are Drill", module_key: "ukg_gram_is_am_are" },
-            { title: "Grammar: Use of This / That (Visual Arrow)", module_key: "ukg_gram_this_that" },
-            { title: "Grammar: Use of These / Those (Visual Arrow)", module_key: "ukg_gram_these_those" },
-            { title: "Grammar: Use of Has / Have Drill", module_key: "ukg_gram_has_have" },
-            { title: "Grammar: 28+ Opposite Words Drill", module_key: "ukg_gram_opposite_words" },
-            { title: "Grammar: 22+ Opposite Gender Pairs", module_key: "ukg_gram_opposite_gender" },
-            { title: "Grammar: Singular & Plural Nouns (s/es)", module_key: "ukg_gram_singular_plural" },
-            { title: "Grammar: Simple Prepositions (In, On, Under, Near)", module_key: "ukg_gram_prepositions" },
-            { title: "English: 4-Letter 'A' Words (STAR, CART, HAND)", module_key: "ukg_phonics_4let_a" },
-            { title: "English: 4-Letter 'E' Words (TREE, JEEP, BELL)", module_key: "ukg_phonics_4let_e" },
+            { title: "Phonics: 3-Letter CVC Revision (A, E, I, O, U)", module_key: "ukg_phonics_cvc" },
+            { title: "Phonics: 4-Letter 'A' Words (STAR, CART, HAND)", module_key: "ukg_phonics_4let_a" },
+            { title: "Phonics: 4-Letter 'E' Words (TREE, JEEP, BELL)", module_key: "ukg_phonics_4let_e" },
+            { title: "Grammar: Use of 'Is' & 'Am' Practice", module_key: "ukg_gram_is_am_are" },
+            { title: "Grammar: Use of 'Are' & Mixed Drill (Is / Am / Are)", module_key: "ukg_gram_is_am_are" },
+            { title: "Grammar: Use of 'This' (Near Objects)", module_key: "ukg_gram_this_that" },
+            { title: "Grammar: Use of 'That' & Mixed (This / That)", module_key: "ukg_gram_this_that" },
+            { title: "Grammar: Use of 'These' & 'Those' (Visual Arrow)", module_key: "ukg_gram_these_those" },
+            { title: "Grammar: Use of 'Has' & 'Have' Drill", module_key: "ukg_gram_has_have" },
+            { title: "Grammar: Opposite Words (Part 1: Q1-Q14)", module_key: "ukg_gram_opposite_words" },
+            { title: "Grammar: Opposite Words (Part 2: Q15-Q28)", module_key: "ukg_gram_opposite_words" },
+            { title: "Grammar: Opposite Gender Pairs (Part 1: Q1-Q11)", module_key: "ukg_gram_opposite_gender" },
+            { title: "Grammar: Opposite Gender Pairs (Part 2: Q12-Q22)", module_key: "ukg_gram_opposite_gender" },
+            { title: "Grammar: Singular & Plural Nouns (Adding -s)", module_key: "ukg_gram_singular_plural" },
+            { title: "Grammar: Singular & Plural Nouns (Adding -es)", module_key: "ukg_gram_singular_plural" },
+            { title: "Grammar: Prepositions (In & On)", module_key: "ukg_gram_prepositions" },
+            { title: "Grammar: Prepositions (Under, Near & Mixed Drill)", module_key: "ukg_gram_prepositions" },
             { title: "English World: Days of the Week Quiz", module_key: "ukg_eng_world_days" }
           ] : (cls === "LKG") ? [
             { title: "Vowels & Consonants: Identification & Rules", module_key: "lkg_vowels_practice" },
@@ -6388,11 +6406,21 @@
         "Mathematics": {
           label: "🔢 Maths / Numbers",
           topics: (cls === "UKG") ? [
-            { title: "Addition Fun (1-10 Quiz)", module_key: "ukg_math_addition" },
-            { title: "Subtraction Fun (1-10 Quiz)", module_key: "ukg_math_subtraction" },
-            { title: "Ascending & Descending Order (1-50)", module_key: "" },
-            { title: "Number Names (1 to 50)", module_key: "" },
-            { title: "Skip Counting by 2s and 5s", module_key: "" }
+            { title: "Addition: Single-Digit (1 to 5) Practice", module_key: "ukg_math_addition" },
+            { title: "Addition: Single-Digit (1 to 10) Quiz", module_key: "ukg_math_addition" },
+            { title: "Addition: Picture & Number Bonds Revision", module_key: "ukg_math_addition" },
+            { title: "Subtraction: Single-Digit (1 to 5) Practice", module_key: "ukg_math_subtraction" },
+            { title: "Subtraction: Single-Digit (1 to 10) Quiz", module_key: "ukg_math_subtraction" },
+            { title: "Subtraction: Take Away & Number Line Drill", module_key: "ukg_math_subtraction" },
+            { title: "Number Names: 1 to 20 Revision", module_key: "" },
+            { title: "Number Names: 21 to 35 Practice", module_key: "" },
+            { title: "Number Names: 36 to 50 Practice", module_key: "" },
+            { title: "Ascending Order (Smallest to Biggest: 1-25)", module_key: "" },
+            { title: "Ascending Order (Smallest to Biggest: 26-50)", module_key: "" },
+            { title: "Descending Order (Biggest to Smallest: 1-25)", module_key: "" },
+            { title: "Descending Order (Biggest to Smallest: 26-50)", module_key: "" },
+            { title: "Skip Counting by 2s (2, 4, 6... 50)", module_key: "" },
+            { title: "Skip Counting by 5s & 10s (5, 10, 15... 100)", module_key: "" }
           ] : (cls === "LKG") ? [
             { title: "Numbers 1 to 20: Counting & Recognition", module_key: "lkg_math_numbers" },
             { title: "Numbers 21 to 40: Counting & Recognition", module_key: "lkg_math_numbers" },
@@ -6431,15 +6459,22 @@
         "Hindi": {
           label: "🪔 Hindi / हिंदी",
           topics: (cls === "UKG") ? [
-            { title: "Hindi Bina-Matra: 🔤 बिना मात्रा वाले शब्द (2, 3, 4 अक्षर)", module_key: "ukg_hindi_bina_matra" },
-            { title: "Hindi Vilom: 🔄 उल्टा-सीधा खेल (विलोम शब्द / Opposites)", module_key: "ukg_hindi_vilom" },
-            { title: "Hindi Paheli: 🤔 बूझो तो जानें! (Hindi Riddles)", module_key: "ukg_hindi_paheli" },
-            { title: "Hindi Railgadi: 🚂 अक्षर रेलगाड़ी (शब्द बनाओ Puzzle)", module_key: "ukg_hindi_railgadi" },
-            { title: "Hindi Ek-Anek: 🔢 एक – अनेक (One & Many)", module_key: "ukg_hindi_ekanek" },
-            { title: "Hindi Vakya: 📖 चित्र देखो, वाक्य चुनो (Picture Sentences)", module_key: "ukg_hindi_vakya" },
-            { title: "Matra Quiz (ा, ि, ी, ु, ू)", module_key: "ukg_hindi_matra" },
-            { title: "3 व 4 अक्षर मात्रा शब्द पठन", module_key: "" },
-            { title: "चित्र देखकर वाक्य पूरा करो", module_key: "" }
+            { title: "Hindi Bina-Matra: 2 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0936\u092c\u094d\u0926 (2-Letter Words)", module_key: "ukg_hindi_bina_matra" },
+            { title: "Hindi Bina-Matra: 3 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0936\u092c\u094d\u0926 (3-Letter Words)", module_key: "ukg_hindi_bina_matra" },
+            { title: "Hindi Bina-Matra: 4 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0936\u092c\u094d\u0926 (4-Letter Words)", module_key: "ukg_hindi_bina_matra" },
+            { title: "Hindi Bina-Matra: \u0938\u0902\u092a\u0942\u0930\u094d\u0923 \u0905\u092d\u094d\u092f\u093e\u0938 (2, 3, 4 \u0905\u0915\u094d\u0937\u0930)", module_key: "ukg_hindi_bina_matra" },
+            { title: "Matra Drill: \u0906 (\u093e), \u0907 (\u093f) \u0935 \u0908 (\u0940) \u0915\u0940 \u092e\u093e\u0924\u094d\u0930\u093e", module_key: "ukg_hindi_matra" },
+            { title: "Matra Drill: \u0909 (\u0941) \u0935 \u090a (\u0942) \u0915\u0940 \u092e\u093e\u0924\u094d\u0930\u093e", module_key: "ukg_hindi_matra" },
+            { title: "Matra Drill: \u090f (\u0947) \u0935 \u0910 (\u0948) \u0915\u0940 \u092e\u093e\u0924\u094d\u0930\u093e", module_key: "ukg_hindi_matra" },
+            { title: "Matra Drill: \u0913 (\u094b), \u0914 (\u094c) \u0935 \u0905\u0902 (\u0902) \u0915\u0940 \u092e\u093e\u0924\u094d\u0930\u093e", module_key: "ukg_hindi_matra" },
+            { title: "Matra Quiz: \u0938\u092d\u0940 \u092e\u093e\u0924\u094d\u0930\u093e\u090f\u0902 (All Matras Mixed)", module_key: "ukg_hindi_matra" },
+            { title: "Hindi Vilom: \u0909\u0932\u094d\u091f\u093e-\u0938\u0940\u0927\u093e \u0916\u0947\u0932 (\u0935\u093f\u0932\u094b\u092e \u0936\u092c\u094d\u0926 / Opposites)", module_key: "ukg_hindi_vilom" },
+            { title: "Hindi Paheli: \u092c\u0942\u091d\u094b \u0924\u094b \u091c\u093e\u0928\u0947\u0902! (Hindi Riddles)", module_key: "ukg_hindi_paheli" },
+            { title: "Hindi Railgadi: \u0905\u0915\u094d\u0937\u0930 \u0930\u0947\u0932\u0917\u093e\u0921\u093c\u0940 (\u0936\u092c\u094d\u0926 \u092c\u0928\u093e\u0913 Puzzle)", module_key: "ukg_hindi_railgadi" },
+            { title: "Hindi Ek-Anek: \u090f\u0915 \u2013 \u0905\u0928\u0947\u0915 (One & Many)", module_key: "ukg_hindi_ekanek" },
+            { title: "Hindi Vakya: \u091a\u093f\u0924\u094d\u0930 \u0926\u0947\u0916\u094b, \u0935\u093e\u0915\u094d\u092f \u091a\u0941\u0928\u094b (Picture Sentences)", module_key: "ukg_hindi_vakya" },
+            { title: "3 \u0935 4 \u0905\u0915\u094d\u0937\u0930 \u092e\u093e\u0924\u094d\u0930\u093e \u0936\u092c\u094d\u0926 \u092a\u0920\u0928", module_key: "" },
+            { title: "\u091a\u093f\u0924\u094d\u0930 \u0926\u0947\u0916\u0915\u0930 \u0935\u093e\u0915\u094d\u092f \u092a\u0942\u0930\u093e \u0915\u0930\u094b", module_key: "" }
           ] : (cls === "LKG") ? [
             { title: "\u0938\u094d\u0935\u0930 \u0905\u092d\u094d\u092f\u093e\u0938: \u0905 \u0938\u0947 \u090a (\u091a\u093f\u0924\u094d\u0930 \u092a\u0939\u091a\u093e\u0928)", module_key: "lkg_hindi_swar" },
             { title: "\u0938\u094d\u0935\u0930 \u0905\u092d\u094d\u092f\u093e\u0938: \u090f \u0938\u0947 \u0905\u0903 (\u091a\u093f\u0924\u094d\u0930 \u092a\u0939\u091a\u093e\u0928)", module_key: "lkg_hindi_swar" },
@@ -6473,10 +6508,18 @@
         "EVS / GK": {
           label: "🌍 EVS / GK",
           topics: (cls === "UKG") ? [
-            { title: "EVS: Community Helpers (Doctor, Teacher, Police)", module_key: "ukg_evs_helpers" },
-            { title: "EVS: Means of Transport (Land, Water, Air)", module_key: "ukg_evs_transport" },
-            { title: "GK: UKG General Knowledge Challenge (150 Qs)", module_key: "ukg_gk_quiz" },
-            { title: "EVS: Living Things vs Non-Living Things", module_key: "" }
+            { title: "EVS: Community Helpers (Doctor, Nurse, Teacher)", module_key: "ukg_evs_helpers" },
+            { title: "EVS: Community Helpers (Police, Postman, Fireman)", module_key: "ukg_evs_helpers" },
+            { title: "EVS: Community Helpers Full Quiz", module_key: "ukg_evs_helpers" },
+            { title: "EVS: Land Transport (Car, Bus, Train, Bicycle)", module_key: "ukg_evs_transport" },
+            { title: "EVS: Water & Air Transport (Ship, Boat, Aeroplane)", module_key: "ukg_evs_transport" },
+            { title: "EVS: Means of Transport Full Quiz", module_key: "ukg_evs_transport" },
+            { title: "EVS: Living Things vs Non-Living Things", module_key: "" },
+            { title: "EVS: Seasons & Weather (Summer, Winter, Rainy)", module_key: "" },
+            { title: "EVS: Plants & Parts of a Plant", module_key: "" },
+            { title: "EVS: Good Habits & Traffic Safety Rules", module_key: "" },
+            { title: "GK: UKG General Knowledge Set 1 (Q1-Q75)", module_key: "ukg_gk_quiz" },
+            { title: "GK: UKG General Knowledge Set 2 (Q76-Q150)", module_key: "ukg_gk_quiz" }
           ] : (cls === "LKG") ? [
             { title: "EVS: Domestic & Farm Animals", module_key: "lkg_evs_animals" },
             { title: "EVS: Wild & Jungle Animals", module_key: "lkg_evs_animals" },
