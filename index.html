@@ -4288,6 +4288,14 @@
       if (key.indexOf("nursery_num") === 0) return "nursery_math";
       if (key.indexOf("nursery_hindi") === 0) return "nursery_hindi";
       if (key === "nursery_gk_quiz") return "nursery_gk";
+      if (key === "lkg_phonics_2letter" || key.indexOf("lkg_phonics_cvc_") === 0 || key === "lkg_vowels_practice") return "lkg_english";
+      if (key === "lkg_math_numbers") return "lkg_math_100";
+      if (key.indexOf("lkg_math") === 0) return "lkg_math";
+      if (key === "lkg_hindi_swar") return "lkg_hindi_swar";
+      if (key === "lkg_hindi_vyanjan") return "lkg_hindi_vyanjan";
+      if (key === "lkg_shabda_nirman") return "lkg_hindi_words";
+      if (key.indexOf("lkg_evs") === 0) return "lkg_evs";
+      if (key === "lkg_gk_quiz") return "lkg_gk";
 
       // Check UKG Hindi Separate Modules
       if (key === "ukg_hindi_bina_matra" || key.indexOf("bina_matra") !== -1 || title.indexOf("बिना मात्रा") !== -1 || title.indexOf("bina matra") !== -1) {
@@ -4329,6 +4337,14 @@
       if (type === "nursery_math") return 20;
       if (type === "nursery_hindi") return 36;
       if (type === "nursery_gk") return 50;
+      if (type === "lkg_english") return 25;
+      if (type === "lkg_math_100") return 50;
+      if (type === "lkg_math") return 20;
+      if (type === "lkg_hindi_swar") return 13;
+      if (type === "lkg_hindi_vyanjan") return 36;
+      if (type === "lkg_hindi_words") return 50;
+      if (type === "lkg_evs") return 20;
+      if (type === "lkg_gk") return 100;
       if (type === "hindi_bina_matra") return (typeof DATA_LKG_HINDI_WORDS !== "undefined" ? (DATA_LKG_HINDI_WORDS.words_2.length + DATA_LKG_HINDI_WORDS.words_3.length + DATA_LKG_HINDI_WORDS.words_4.length + DATA_LKG_HINDI_WORDS.words_5.length) : 100);
       if (type === "hindi_vilom") return (typeof DATA_HINDI_VILOM !== "undefined" ? DATA_HINDI_VILOM.length : 20);
       if (type === "hindi_paheli") return (typeof DATA_HINDI_PAHELI !== "undefined" ? DATA_HINDI_PAHELI.length : 15);
@@ -6336,14 +6352,21 @@
             { title: "English: 4-Letter 'E' Words (TREE, JEEP, BELL)", module_key: "ukg_phonics_4let_e" },
             { title: "English World: Days of the Week Quiz", module_key: "ukg_eng_world_days" }
           ] : (cls === "LKG") ? [
-            { title: "English: 3-Letter CVC Phonics Words (A, E, I, O, U)", module_key: "lkg_phonics_cvc" },
-            { title: "2-Letter Phonic Words (AT, IN, ON, GO)", module_key: "lkg_phonics_2letter" },
-            { title: "3-Letter CVC Short 'a' (CAT, BAT, MAT)", module_key: "lkg_phonics_cvc_a" },
-            { title: "3-Letter CVC Short 'e' (PEN, BED, RED)", module_key: "lkg_phonics_cvc_e" },
-            { title: "3-Letter CVC Short 'i' (PIN, TIN, BIN)", module_key: "lkg_phonics_cvc_i" },
-            { title: "3-Letter CVC Short 'o' (POT, HOT, DOG)", module_key: "lkg_phonics_cvc_o" },
-            { title: "3-Letter CVC Short 'u' (SUN, CUP, BUG)", module_key: "lkg_phonics_cvc_u" },
-            { title: "Vowels & Consonants Phonics Rules", module_key: "lkg_vowels_practice" }
+            { title: "Vowels & Consonants: Identification & Rules", module_key: "lkg_vowels_practice" },
+            { title: "2-Letter Phonic Words: 'A' & 'E' Family (AT, AN, EN)", module_key: "lkg_phonics_2letter" },
+            { title: "2-Letter Phonic Words: 'I', 'O' & 'U' Family (IN, ON, UP)", module_key: "lkg_phonics_2letter" },
+            { title: "2-Letter Phonic Words: Full Revision Quiz", module_key: "lkg_phonics_2letter" },
+            { title: "3-Letter CVC Short 'a': -AT & -AN Words (CAT, BAT, FAN)", module_key: "lkg_phonics_cvc_a" },
+            { title: "3-Letter CVC Short 'a': -AP, -AM & -AG Words", module_key: "lkg_phonics_cvc_a" },
+            { title: "3-Letter CVC Short 'e': -EN, -ED & -ET Words (PEN, BED, NET)", module_key: "lkg_phonics_cvc_e" },
+            { title: "3-Letter CVC Short 'e': -EG & Mixed Short 'e' Words", module_key: "lkg_phonics_cvc_e" },
+            { title: "3-Letter CVC Short 'i': -IN, -IT & -IP Words (PIN, SIT, LIP)", module_key: "lkg_phonics_cvc_i" },
+            { title: "3-Letter CVC Short 'i': -IG & Mixed Short 'i' Words", module_key: "lkg_phonics_cvc_i" },
+            { title: "3-Letter CVC Short 'o': -OT, -OP & -OG Words (POT, TOP, DOG)", module_key: "lkg_phonics_cvc_o" },
+            { title: "3-Letter CVC Short 'o': -OX & Mixed Short 'o' Words", module_key: "lkg_phonics_cvc_o" },
+            { title: "3-Letter CVC Short 'u': -UN, -UG & -UP Words (SUN, BUG, CUP)", module_key: "lkg_phonics_cvc_u" },
+            { title: "3-Letter CVC Short 'u': -UT, -UB & Mixed Short 'u' Words", module_key: "lkg_phonics_cvc_u" },
+            { title: "English: 3-Letter CVC Phonics Words (All Vowels A, E, I, O, U)", module_key: "lkg_phonics_cvc" }
           ] : [
             { title: "English Alphabet: A to D (Picture Match)", module_key: "nursery_abc_match_pic" },
             { title: "English Alphabet: A to F (Revision & Match)", module_key: "nursery_abc_match_pic" },
@@ -6371,10 +6394,22 @@
             { title: "Number Names (1 to 50)", module_key: "" },
             { title: "Skip Counting by 2s and 5s", module_key: "" }
           ] : (cls === "LKG") ? [
-            { title: "Numbers 1-100 & Before/After Drill", module_key: "lkg_math_numbers" },
-            { title: "Number Names (ONE to TWENTY)", module_key: "lkg_math_names" },
-            { title: "More or Less Comparison Drill", module_key: "lkg_math_moreless" },
-            { title: "Before & After Numbers Practice", module_key: "lkg_math_before_after" }
+            { title: "Numbers 1 to 20: Counting & Recognition", module_key: "lkg_math_numbers" },
+            { title: "Numbers 21 to 40: Counting & Recognition", module_key: "lkg_math_numbers" },
+            { title: "Numbers 41 to 60: Counting & Recognition", module_key: "lkg_math_numbers" },
+            { title: "Numbers 61 to 80: Counting & Recognition", module_key: "lkg_math_numbers" },
+            { title: "Numbers 81 to 100: Counting & Recognition", module_key: "lkg_math_numbers" },
+            { title: "Numbers 1 to 100 Full Revision Drill", module_key: "lkg_math_numbers" },
+            { title: "Number Names: 1 to 5 (ONE to FIVE)", module_key: "lkg_math_names" },
+            { title: "Number Names: 6 to 10 (SIX to TEN)", module_key: "lkg_math_names" },
+            { title: "Number Names: 1 to 10 Revision", module_key: "lkg_math_names" },
+            { title: "Number Names: 11 to 15 (ELEVEN to FIFTEEN)", module_key: "lkg_math_names" },
+            { title: "Number Names: 16 to 20 (SIXTEEN to TWENTY)", module_key: "lkg_math_names" },
+            { title: "Number Names: 1 to 20 Full Quiz", module_key: "lkg_math_names" },
+            { title: "Before Numbers (1 to 50) Practice", module_key: "lkg_math_before_after" },
+            { title: "After Numbers (1 to 50) Practice", module_key: "lkg_math_before_after" },
+            { title: "Before & After Numbers (1 to 100) Drill", module_key: "lkg_math_before_after" },
+            { title: "Pre-Math: More vs Less Comparison Drill", module_key: "lkg_math_moreless" }
           ] : [
             { title: "Numbers 1 to 5: Count & Tap Practice", module_key: "nursery_num_count_tap_10" },
             { title: "Numbers 6 to 10: Count & Tap Practice", module_key: "nursery_num_count_tap_10" },
@@ -6406,9 +6441,19 @@
             { title: "3 व 4 अक्षर मात्रा शब्द पठन", module_key: "" },
             { title: "चित्र देखकर वाक्य पूरा करो", module_key: "" }
           ] : (cls === "LKG") ? [
-            { title: "स्वर अ-अः अभ्यास (Picture Quiz)", module_key: "lkg_hindi_swar" },
-            { title: "क-ज्ञ Vyanjan Picture Quiz", module_key: "lkg_hindi_vyanjan" },
-            { title: "2 व 3 अक्षर बिना मात्रा शब्द निर्माण", module_key: "lkg_shabda_nirman" }
+            { title: "\u0938\u094d\u0935\u0930 \u0905\u092d\u094d\u092f\u093e\u0938: \u0905 \u0938\u0947 \u090a (\u091a\u093f\u0924\u094d\u0930 \u092a\u0939\u091a\u093e\u0928)", module_key: "lkg_hindi_swar" },
+            { title: "\u0938\u094d\u0935\u0930 \u0905\u092d\u094d\u092f\u093e\u0938: \u090f \u0938\u0947 \u0905\u0903 (\u091a\u093f\u0924\u094d\u0930 \u092a\u0939\u091a\u093e\u0928)", module_key: "lkg_hindi_swar" },
+            { title: "\u0938\u094d\u0935\u0930 \u0905-\u0905\u0903 \u0938\u0902\u092a\u0942\u0930\u094d\u0923 \u0905\u092d\u094d\u092f\u093e\u0938 (Picture Quiz)", module_key: "lkg_hindi_swar" },
+            { title: "\u0935\u094d\u092f\u0902\u091c\u0928 \u0905\u092d\u094d\u092f\u093e\u0938: \u0915 \u0938\u0947 \u091e (\u0915-\u0935\u0930\u094d\u0917 \u0935 \u091a-\u0935\u0930\u094d\u0917)", module_key: "lkg_hindi_vyanjan" },
+            { title: "\u0935\u094d\u092f\u0902\u091c\u0928 \u0905\u092d\u094d\u092f\u093e\u0938: \u091f \u0938\u0947 \u0928 (\u091f-\u0935\u0930\u094d\u0917 \u0935 \u0924-\u0935\u0930\u094d\u0917)", module_key: "lkg_hindi_vyanjan" },
+            { title: "\u0935\u094d\u092f\u0902\u091c\u0928 \u0905\u092d\u094d\u092f\u093e\u0938: \u092a \u0938\u0947 \u092e (\u092a-\u0935\u0930\u094d\u0917)", module_key: "lkg_hindi_vyanjan" },
+            { title: "\u0935\u094d\u092f\u0902\u091c\u0928 \u0905\u092d\u094d\u092f\u093e\u0938: \u092f \u0938\u0947 \u091c\u094d\u091e (\u0905\u0902\u0924\u093f\u092e \u0935\u0930\u094d\u0917)", module_key: "lkg_hindi_vyanjan" },
+            { title: "\u0915-\u091c\u094d\u091e \u0938\u0902\u092a\u0942\u0930\u094d\u0923 Vyanjan Picture Quiz", module_key: "lkg_hindi_vyanjan" },
+            { title: "\u092c\u093f\u0928\u093e \u092e\u093e\u0924\u094d\u0930\u093e: 2 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0938\u0930\u0932 \u0936\u092c\u094d\u0926 (\u0928\u0932, \u0918\u0930, \u092c\u0938)", module_key: "lkg_shabda_nirman" },
+            { title: "\u092c\u093f\u0928\u093e \u092e\u093e\u0924\u094d\u0930\u093e: 2 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0928\u090f \u0936\u092c\u094d\u0926 (\u092b\u0932, \u0939\u0932, \u091c\u0917)", module_key: "lkg_shabda_nirman" },
+            { title: "\u092c\u093f\u0928\u093e \u092e\u093e\u0924\u094d\u0930\u093e: 3 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0936\u092c\u094d\u0926 (\u0915\u092e\u0932, \u092e\u091f\u0930, \u0938\u0921\u093c\u0915)", module_key: "lkg_shabda_nirman" },
+            { title: "\u092c\u093f\u0928\u093e \u092e\u093e\u0924\u094d\u0930\u093e: 3 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0928\u090f \u0936\u092c\u094d\u0926 (\u0915\u0932\u0936, \u092c\u091f\u0928, \u092e\u0939\u0932)", module_key: "lkg_shabda_nirman" },
+            { title: "2 \u0935 3 \u0905\u0915\u094d\u0937\u0930 \u092c\u093f\u0928\u093e \u092e\u093e\u0924\u094d\u0930\u093e \u0936\u092c\u094d\u0926 \u0928\u093f\u0930\u094d\u092e\u093e\u0923 (Full Drill)", module_key: "lkg_shabda_nirman" }
           ] : [
             { title: "Swar: \u0905 \u0938\u0947 \u090a (\u0938\u094d\u0935\u0930 \u092a\u0939\u091a\u093e\u0928)", module_key: "nursery_hindi_learn_all" },
             { title: "Swar: \u090f \u0938\u0947 \u0905\u0903 (\u0938\u094d\u0935\u0930 \u092a\u0939\u091a\u093e\u0928)", module_key: "nursery_hindi_learn_all" },
@@ -6433,10 +6478,15 @@
             { title: "GK: UKG General Knowledge Challenge (150 Qs)", module_key: "ukg_gk_quiz" },
             { title: "EVS: Living Things vs Non-Living Things", module_key: "" }
           ] : (cls === "LKG") ? [
-            { title: "EVS: Domestic vs Wild Animals Quiz", module_key: "lkg_evs_animals" },
-            { title: "EVS: My Body & Five Senses Quiz", module_key: "lkg_evs_body" },
-            { title: "EVS: Fruits & Vegetables Identification", module_key: "lkg_evs_fruits" },
-            { title: "EVS: Colors & Shapes Quiz", module_key: "lkg_evs_colors" },
+            { title: "EVS: Domestic & Farm Animals", module_key: "lkg_evs_animals" },
+            { title: "EVS: Wild & Jungle Animals", module_key: "lkg_evs_animals" },
+            { title: "EVS: Domestic vs Wild Animals Full Quiz", module_key: "lkg_evs_animals" },
+            { title: "EVS: My Body Parts Identification", module_key: "lkg_evs_body" },
+            { title: "EVS: Five Senses & Uses", module_key: "lkg_evs_body" },
+            { title: "EVS: Common Fruits Identification", module_key: "lkg_evs_fruits" },
+            { title: "EVS: Common Vegetables Identification", module_key: "lkg_evs_fruits" },
+            { title: "EVS: Primary & Secondary Colors", module_key: "lkg_evs_colors" },
+            { title: "EVS: Basic Shapes Around Us", module_key: "lkg_evs_colors" },
             { title: "GK: LKG General Knowledge Challenge (100 Qs)", module_key: "lkg_gk_quiz" }
           ] : [
             { title: "GK: Nursery General Knowledge Challenge (50 Qs)", module_key: "nursery_gk_quiz" },
