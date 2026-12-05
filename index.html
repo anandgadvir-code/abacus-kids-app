@@ -4837,6 +4837,8 @@
         else if (parsed.gameUri.indexOf("hindi_railgadi") !== -1) subName = "अक्षर रेलगाड़ी (शब्द बनाओ)";
         else if (parsed.gameUri.indexOf("hindi_ekanek") !== -1) subName = "एक – अनेक (One & Many)";
         else if (parsed.gameUri.indexOf("hindi_vakya") !== -1) subName = "चित्र देखो, वाक्य चुनो";
+        else if (parsed.gameUri.indexOf("nursery_hindi_swar") !== -1 || parsed.gameUri === "nursery:swar") subName = "Section 1: हिंदी स्वर (अ से अः) Quiz";
+        else if (parsed.gameUri.indexOf("nursery_hindi_vyanjan") !== -1 || parsed.gameUri === "nursery:vyanjan") subName = "Section 2: हिंदी व्यंजन (क से ज्ञ) Quiz";
       }
 
       var label = subName;
@@ -4862,6 +4864,8 @@
       var sub = String(subject || "").toLowerCase();
       if (key.indexOf("nursery_abc") === 0 || key === "nursery_phonics_sounds") return "nursery_abc";
       if (key.indexOf("nursery_num") === 0) return "nursery_math";
+      if (key === "nursery_hindi_swar") return "nursery_hindi_swar";
+      if (key === "nursery_hindi_vyanjan") return "nursery_hindi_vyanjan";
       if (key.indexOf("nursery_hindi") === 0) return "nursery_hindi";
       if (key === "nursery_gk_quiz") return "nursery_gk";
       if (key === "lkg_phonics_2letter" || key.indexOf("lkg_phonics_cvc_") === 0 || key === "lkg_vowels_practice") return "lkg_english";
@@ -4917,6 +4921,8 @@
     function getGranularTopicMaxQuestions(type, subKey) {
       if (type === "nursery_abc") return 26;
       if (type === "nursery_math") return 20;
+      if (type === "nursery_hindi_swar") return (typeof DATA_SWAR !== "undefined" ? DATA_SWAR.length : 13);
+      if (type === "nursery_hindi_vyanjan") return (typeof DATA_VYANJAN !== "undefined" ? DATA_VYANJAN.length : 39);
       if (type === "nursery_hindi") return 36;
       if (type === "nursery_gk") return 50;
       if (type === "lkg_english") return 25;
@@ -5000,6 +5006,17 @@
         var foundByKey = modules.find(function(m) { return m.key === gameVal; });
         if (foundByKey) {
           var mObj2 = Object.assign({}, foundByKey);
+          // Backward-compatibility: upgrade legacy nursery_hindi_learn_all homework to Swar or Vyanjan quiz
+          if (cls === "Nursery" && mObj2.key === "nursery_hindi_learn_all") {
+            var legText = (String(hw.title || "") + " " + String(hw.description || "")).toLowerCase();
+            if ((legText.indexOf("व्यंजन") !== -1 || legText.indexOf("vyanjan") !== -1) && legText.indexOf("स्वर") === -1 && legText.indexOf("swar") === -1) {
+              var vyMod = modules.find(function(m) { return m.key === "nursery_hindi_vyanjan"; });
+              if (vyMod) mObj2 = Object.assign({}, vyMod);
+            } else {
+              var swMod = modules.find(function(m) { return m.key === "nursery_hindi_swar"; });
+              if (swMod) mObj2 = Object.assign({}, swMod);
+            }
+          }
           if (parsedGame) {
             mObj2.sub = parsedGame.sub;
             mObj2.fromQ = parsedGame.fromQ;
@@ -5012,7 +5029,16 @@
       // 2. Check if hw.module_key directly matches
       if (hw.module_key) {
         var foundByDirectKey = modules.find(function(m) { return m.key === hw.module_key; });
-        if (foundByDirectKey) return foundByDirectKey;
+        if (foundByDirectKey) {
+          if (cls === "Nursery" && foundByDirectKey.key === "nursery_hindi_learn_all") {
+            var dirText = (String(hw.title || "") + " " + String(hw.description || "")).toLowerCase();
+            if ((dirText.indexOf("व्यंजन") !== -1 || dirText.indexOf("vyanjan") !== -1) && dirText.indexOf("स्वर") === -1 && dirText.indexOf("swar") === -1) {
+              return modules.find(function(m) { return m.key === "nursery_hindi_vyanjan"; }) || foundByDirectKey;
+            }
+            return modules.find(function(m) { return m.key === "nursery_hindi_swar"; }) || foundByDirectKey;
+          }
+          return foundByDirectKey;
+        }
       }
 
       // 3. Smart Keyword Resolver based on subject, title, and description
@@ -5052,6 +5078,16 @@
 
       // Hindi / Swar / Vyanjan / Matra
       if (text.indexOf("hindi") !== -1 || text.indexOf("हिंदी") !== -1 || text.indexOf("स्वर") !== -1 || text.indexOf("व्यंजन") !== -1 || text.indexOf("matra") !== -1 || text.indexOf("वर्णमाला") !== -1 || text.indexOf("अक्षर") !== -1) {
+        if (cls === "Nursery") {
+          if ((text.indexOf("व्यंजन") !== -1 || text.indexOf("vyanjan") !== -1) && text.indexOf("स्वर") === -1 && text.indexOf("swar") === -1) {
+            var nVyMod = modules.find(function(m) { return m.key === "nursery_hindi_vyanjan"; });
+            if (nVyMod) return nVyMod;
+          }
+          if (text.indexOf("स्वर") !== -1 || text.indexOf("swar") !== -1) {
+            var nSwMod = modules.find(function(m) { return m.key === "nursery_hindi_swar"; });
+            if (nSwMod) return nSwMod;
+          }
+        }
         var hiMod = modules.find(function(m) { return m.tab === "swar" || m.tab === "vyanjan" || m.tab === "matra"; });
         if (hiMod) return hiMod;
       }
@@ -7691,19 +7727,20 @@
             { title: "\u092c\u093f\u0928\u093e \u092e\u093e\u0924\u094d\u0930\u093e: 3 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0928\u090f \u0936\u092c\u094d\u0926 (\u0915\u0932\u0936, \u092c\u091f\u0928, \u092e\u0939\u0932)", module_key: "lkg_shabda_nirman" },
             { title: "2 \u0935 3 \u0905\u0915\u094d\u0937\u0930 \u092c\u093f\u0928\u093e \u092e\u093e\u0924\u094d\u0930\u093e \u0936\u092c\u094d\u0926 \u0928\u093f\u0930\u094d\u092e\u093e\u0923 (Full Drill)", module_key: "lkg_shabda_nirman" }
           ] : [
-            { title: "Swar: \u0905 \u0938\u0947 \u090a (\u0938\u094d\u0935\u0930 \u092a\u0939\u091a\u093e\u0928)", module_key: "nursery_hindi_learn_all" },
-            { title: "Swar: \u090f \u0938\u0947 \u0905\u0903 (\u0938\u094d\u0935\u0930 \u092a\u0939\u091a\u093e\u0928)", module_key: "nursery_hindi_learn_all" },
-            { title: "Vyanjan: \u0915 \u0938\u0947 \u0919 (\u0915-\u0935\u0930\u094d\u0917)", module_key: "nursery_hindi_learn_all" },
-            { title: "Vyanjan: \u091a \u0938\u0947 \u091e (\u091a-\u0935\u0930\u094d\u0917)", module_key: "nursery_hindi_learn_all" },
-            { title: "Vyanjan: \u091f \u0938\u0947 \u0923 (\u091f-\u0935\u0930\u094d\u0917)", module_key: "nursery_hindi_learn_all" },
-            { title: "Vyanjan: \u0924 \u0938\u0947 \u0928 (\u0924-\u0935\u0930\u094d\u0917)", module_key: "nursery_hindi_learn_all" },
-            { title: "Vyanjan: \u092a \u0938\u0947 \u092e (\u092a-\u0935\u0930\u094d\u0917)", module_key: "nursery_hindi_learn_all" },
-            { title: "Vyanjan: \u092f \u0938\u0947 \u091c\u094d\u091e (\u0905\u0902\u0924\u093f\u092e \u0935\u0930\u094d\u0917)", module_key: "nursery_hindi_learn_all" },
-            { title: "\u0938\u094d\u0935\u0930 \u0935 \u0935\u094d\u092f\u0902\u091c\u0928 \u0938\u0940\u0916\u0947\u0902 (\u0905-\u0905\u0903 & \u0915-\u091c\u094d\u091e)", module_key: "nursery_hindi_learn_all" },
-            { title: "\u091a\u093f\u0924\u094d\u0930 \u092a\u0939\u091a\u093e\u0928 \u0915\u0930 \u0938\u0939\u0940 \u0905\u0915\u094d\u0937\u0930 \u092e\u093f\u0932\u093e\u0913", module_key: "nursery_hindi_match_pic" },
-            { title: "\u092c\u093e\u0926 \u0935\u093e\u0932\u093e \u0905\u0915\u094d\u0937\u0930 \u092c\u0924\u093e\u0913 (After Letter)", module_key: "nursery_hindi_after" },
-            { title: "\u092a\u0939\u0932\u0947 \u0935\u093e\u0932\u093e \u0905\u0915\u094d\u0937\u0930 \u092c\u0924\u093e\u0913 (Before Letter)", module_key: "nursery_hindi_before" },
-            { title: "\u0916\u093e\u0932\u0940 \u0938\u094d\u0925\u093e\u0928 \u092d\u0930\u094b (Missing Hindi Letters)", module_key: "nursery_hindi_missing" }
+            { title: "Section 1 — हिंदी स्वर (अ से अः) संपूर्ण अभ्यास व Quiz", module_key: "nursery_hindi_swar" },
+            { title: "Section 1 (स्वर): अ से ऊ (स्वर पहचान Quiz)", module_key: "nursery_hindi_swar" },
+            { title: "Section 1 (स्वर): ए से अः (स्वर पहचान Quiz)", module_key: "nursery_hindi_swar" },
+            { title: "Section 2 — हिंदी व्यंजन (क से ज्ञ) संपूर्ण अभ्यास व Quiz", module_key: "nursery_hindi_vyanjan" },
+            { title: "Section 2 (व्यंजन): क से ङ (क-वर्ग Quiz)", module_key: "nursery_hindi_vyanjan" },
+            { title: "Section 2 (व्यंजन): च से ञ (च-वर्ग Quiz)", module_key: "nursery_hindi_vyanjan" },
+            { title: "Section 2 (व्यंजन): ट से ण (ट-वर्ग Quiz)", module_key: "nursery_hindi_vyanjan" },
+            { title: "Section 2 (व्यंजन): त से न (त-वर्ग Quiz)", module_key: "nursery_hindi_vyanjan" },
+            { title: "Section 2 (व्यंजन): प से म (प-वर्ग Quiz)", module_key: "nursery_hindi_vyanjan" },
+            { title: "Section 2 (व्यंजन): य से ज्ञ (अंतिम वर्ग Quiz)", module_key: "nursery_hindi_vyanjan" },
+            { title: "चित्र पहचान कर सही अक्षर मिलाओ", module_key: "nursery_hindi_match_pic" },
+            { title: "बाद वाला अक्षर बताओ (After Letter)", module_key: "nursery_hindi_after" },
+            { title: "पहले वाला अक्षर बताओ (Before Letter)", module_key: "nursery_hindi_before" },
+            { title: "खाली स्थान भरो (Missing Hindi Letters)", module_key: "nursery_hindi_missing" }
           ]
         },
         "EVS / GK": {
@@ -9635,7 +9672,9 @@
           { key: "nursery_num_compare", title: "Math: 🐘 Pre-Math Comparisons (Big/Small)", section: "nursery", tab: "numbers", numSubTab: "compare_size", mode: "quiz" },
           { key: "nursery_num_shapes", title: "Math: 🔺 Shapes & Real Objects Quiz", section: "nursery", tab: "numbers", numSubTab: "shapes_objects", mode: "quiz" },
           { key: "nursery_num_missing", title: "Math: ❓ Missing Numbers (1–20) Quiz", section: "nursery", tab: "numbers", numSubTab: "missing_num", mode: "quiz" },
-          { key: "nursery_hindi_learn_all", title: "Hindi: 📖 स्वर व व्यंजन सीखें (अ-अः & क-ज्ञ)", section: "nursery", tab: "swar", hindiSubTab: "learn_all", mode: "learn" },
+          { key: "nursery_hindi_swar", title: "Hindi Section 1: 🕉️ हिंदी स्वर (अ से अः) • सीखें व Quiz", section: "nursery", tab: "swar", hindiSubTab: "learn_all", hindiCat: "swar", mode: "quiz" },
+          { key: "nursery_hindi_vyanjan", title: "Hindi Section 2: 🪔 हिंदी व्यंजन (क से ज्ञ) • सीखें व Quiz", section: "nursery", tab: "vyanjan", hindiSubTab: "learn_all", hindiCat: "vyanjan", mode: "quiz" },
+          { key: "nursery_hindi_learn_all", title: "Hindi: 📖 स्वर व व्यंजन अभ्यास (Quiz)", section: "nursery", tab: "swar", hindiSubTab: "learn_all", hindiCat: "swar", mode: "quiz" },
           { key: "nursery_hindi_match_pic", title: "Hindi: ✏️ चित्र पहचान कर सही अक्षर मिलाओ", section: "nursery", tab: "swar", hindiSubTab: "match_pic", mode: "learn" },
           { key: "nursery_hindi_match_same", title: "Hindi: 🔗 समान अक्षर मिलाओ (Draw Line)", section: "nursery", tab: "swar", hindiSubTab: "match_same", mode: "learn" },
           { key: "nursery_hindi_after", title: "Hindi: 👉 बाद वाला अक्षर बताओ (Quiz)", section: "nursery", tab: "swar", hindiSubTab: "after_letter", mode: "quiz" },
@@ -9731,6 +9770,7 @@
       }
       if (mod.numSubTab) appState.nurseryNumSubTab = mod.numSubTab;
       if (mod.abcSubTab) appState.nurseryAbcSubTab = mod.abcSubTab;
+      if (mod.hindiCat) appState.nurseryHindiLearnCategory = mod.hindiCat;
       if (mod.hindiSubTab) appState.nurseryHindiSubTab = mod.hindiSubTab;
       if (mod.lkgHindiSubTab) appState.lkgHindiSubTab = mod.lkgHindiSubTab;
 
@@ -9880,7 +9920,8 @@
         { key: "phonics", label: "🔊 Phonic Sounds" },
         { key: "abc", label: "🔤 ABC & Letters" },
         { key: "numbers", label: "🔢 Numbers & Counting" },
-        { key: "swar", label: "🕉️ हिंदी (स्वर व व्यंजन)" },
+        { key: "swar", label: "🕉️ हिंदी स्वर (अ–अः)" },
+        { key: "vyanjan", label: "🪔 हिंदी व्यंजन (क–ज्ञ)" },
         { key: "gk", label: "🌍 GK (50 Qs)" }
       ],
       lkg: [
@@ -35806,7 +35847,7 @@ function setNurseryNumSubTab(st) {
           html += '  <div>';
           html += '    <span class="section-badge" style="background:#0288D1;">Age 3-4 Years</span>';
           html += '    <div class="section-name">Nursery Modules ' + (curClass === 'Nursery' ? '✓' : '') + '</div>';
-          html += '    <div class="section-desc">Phonic Sounds • Letters A-Z • Hindi Swar • 1-50 Counting • Shapes • Before/After</div>';
+          html += '    <div class="section-desc">Phonic Sounds • Letters A-Z • Hindi Swar &amp; Vyanjan • 1-50 Counting • Shapes • Before/After</div>';
           html += '  </div>';
           html += '  <div class="safe-emoji" style="font-size: 44px;">🧸</div>';
           html += '</div>';
@@ -35852,7 +35893,7 @@ function setNurseryNumSubTab(st) {
             html += '  <div>';
             html += '    <span class="section-badge" style="background:#0288D1;">Age 3-4 Years</span>';
             html += '    <div class="section-name">Nursery Modules</div>';
-            html += '    <div class="section-desc">Phonic Sounds • Letters A-Z • Hindi Swar • 1-50 Counting • Shapes • Before/After</div>';
+            html += '    <div class="section-desc">Phonic Sounds • Letters A-Z • Hindi Swar &amp; Vyanjan • 1-50 Counting • Shapes • Before/After</div>';
             html += '  </div>';
             html += '  <div class="safe-emoji" style="font-size: 44px;">🧸</div>';
             html += '</div>';
@@ -35993,6 +36034,131 @@ function setNurseryNumSubTab(st) {
       }
 
       return html;
+    }
+
+    // Helper: Render Nursery Hindi Swar OR Vyanjan Interactive Lesson + Point-Earning Quiz
+    function renderNurseryHindiInteractiveSection(category) {
+      var isVyanjan = (category === "vyanjan");
+      var fullList = isVyanjan ? DATA_VYANJAN : DATA_SWAR;
+      var sectionBadge = isVyanjan ? "SECTION 2 • हिंदी व्यंजन (क से ज्ञ)" : "SECTION 1 • हिंदी स्वर (अ से अः)";
+      var accentColor = isVyanjan ? "#2E7D32" : "#D84315";
+      var borderColor = isVyanjan ? "#A5D6A7" : "#FFCC80";
+      var bgTint = isVyanjan ? "#E8F5E9" : "#FFF3E0";
+      var out = "";
+
+      // Section Header Pill
+      out += '<div style="background:' + bgTint + '; border:2px solid ' + borderColor + '; border-radius:14px; padding:10px 14px; margin:4px auto 10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">';
+      out += '  <div>';
+      out += '    <div style="font-size:11px; font-weight:900; color:' + accentColor + '; letter-spacing:0.3px;">' + sectionBadge + '</div>';
+      out += '    <div style="font-size:14px; font-weight:900; color:#263238;">' + (isVyanjan ? "क से ज्ञ तक व्यंजन सीखें व अभ्यास टेस्ट खेलें" : "अ से अः तक सभी 13 स्वर सीखें व अभ्यास टेस्ट खेलें") + '</div>';
+      out += '  </div>';
+      if (!appSession.focusedHomeworkQuiz || appSession.type === "principal") {
+        out += '  <button type="button" onclick="safeAction(function(){ setTab(\'' + (isVyanjan ? "swar" : "vyanjan") + '\'); })" style="background:#FFF; color:' + accentColor + '; border:1.5px solid ' + borderColor + '; border-radius:10px; padding:6px 10px; font-size:11px; font-weight:900; cursor:pointer;">' + (isVyanjan ? "🕉️ Section 1: स्वर पर जाएँ ➔" : "🪔 Section 2: व्यंजन पर जाएँ ➔") + '</button>';
+      }
+      out += '</div>';
+
+      // Mode Switch: Flashcards vs Interactive Point-Earning Quiz
+      out += '<div class="mode-switch">';
+      out += '  <button class="mode-btn ' + (appState.mode === "learn" ? "active" : "") + '" onclick="safeAction(function(){ setMode(\'learn\'); })">📖 सीखें (Flashcards)</button>';
+      out += '  <button class="mode-btn ' + (appState.mode === "quiz" ? "active" : "") + '" onclick="safeAction(function(){ setMode(\'quiz\'); })">🎯 अभ्यास टेस्ट (Quiz &amp; Earn Points)</button>';
+      out += '</div>';
+
+      if (appState.mode === "learn") {
+        var learnVoice = isVyanjan ? "हिंदी व्यंजन. क से ज्ञ तक. कार्ड छूकर सुनें और टेस्ट शुरू करें" : "हिंदी स्वर. अ से अः तक. कार्ड छूकर सुनें और टेस्ट शुरू करें";
+        autoSpeak("nurs_h_learn_" + category, learnVoice, "hi-IN");
+
+        // Prominent Start Test CTA Banner
+        out += '<div style="text-align:center; margin:8px auto 12px;">';
+        out += '  <button type="button" class="btn-start-nursery-hindi-quiz btn-action-primary" onclick="safeAction(function(){ setMode(\'quiz\'); })" style="background:linear-gradient(135deg, #FF6F00, #FF9800); color:#FFF; border:none; border-radius:14px; padding:12px 18px; font-size:14px; font-weight:900; cursor:pointer; width:100%; max-width:400px; box-shadow:0 4px 12px rgba(255,111,0,0.3);">🎯 Start Quiz &amp; Earn Points (टेस्ट शुरू करें) ➔</button>';
+        out += '</div>';
+
+        out += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + learnVoice + '\', \'hi-IN\'); })" style="font-size: 14px; font-weight: 800; color: ' + accentColor + '; text-align: center; margin: 6px 0 8px;">कार्ड या चित्र छूकर आवाज़ सुनें 🔊</div>';
+        out += '<div class="grid-items-container" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(105px, 1fr)); gap: 10px;">';
+        for (var hli = 0; hli < fullList.length; hli++) {
+          var hlItem = fullList[hli];
+          var hlSound = hlItem.sound || hlItem.phonics || (hlItem.letter + " से " + hlItem.word);
+          out += '<div class="item-chip-card hindi-learn-card" onclick="safeAction(function(){ speak(\'' + hlSound + '\', \'hi-IN\'); })">';
+          out += '  <div class="chip-letter" style="color: ' + accentColor + '; font-size: 2.2rem !important; font-weight: 900 !important; line-height: 1.1;">' + hlItem.letter + '</div>';
+          out += '  <div class="chip-emoji safe-emoji" style="font-size: 3.2rem !important; line-height: 1; margin: 4px 0;" onclick="event.stopPropagation(); safeAction(function(){ speak(\'' + hlItem.word + '\', \'hi-IN\'); })">' + hlItem.emoji + '</div>';
+          out += '  <div class="chip-word" style="font-size: 1.15rem !important; font-weight: 800; color: #4E342E;">' + hlItem.word + '</div>';
+          out += '</div>';
+        }
+        out += '</div>';
+      } else {
+        // Interactive Tap-to-Answer Quiz Mode (Awards Points & Stars + Completes Homework)
+        var hs = appSession.homeworkSession;
+        var quizPool = fullList.slice();
+        if (hs && hs.fromQ && hs.toQ && hs.toQ >= hs.fromQ) {
+          var sliceStart = Math.max(0, hs.fromQ - 1);
+          var sliceEnd = Math.min(fullList.length, hs.toQ);
+          var sliced = fullList.slice(sliceStart, sliceEnd);
+          if (sliced.length > 0) quizPool = sliced;
+        }
+
+        var qIdx = appState.quizIndex || 0;
+        var targetItem = quizPool[qIdx % quizPool.length];
+        var qCacheKey = "nurs_h_quiz_" + category + "_" + qIdx;
+        var qOpts = getShuffledOptions(qCacheKey, function() {
+          var opts = [targetItem.letter];
+          var guard = 0;
+          while (opts.length < 4 && guard < 200) {
+            guard++;
+            var cand = fullList[Math.floor(Math.random() * fullList.length)].letter;
+            if (opts.indexOf(cand) === -1) opts.push(cand);
+          }
+          return fisherYatesShuffle(opts);
+        });
+        var isQAnswered = (quizState.isAnswered && quizState.activeKey === qCacheKey);
+        var isKhali = (targetItem.word === "खाली");
+        var typeLabel = isVyanjan ? "व्यंजन" : "स्वर";
+        var promptSpeech = isKhali
+          ? ("अक्षर " + targetItem.letter + " पहचान कर सही " + typeLabel + " चुनें")
+          : (targetItem.word + " किस " + typeLabel + " से शुरू होता है?");
+        var cardHint = isKhali
+          ? ("🔊 सुनकर सही " + typeLabel + " चुनें")
+          : ("🔊 चित्र पहचान कर सही " + typeLabel + " चुनें");
+        var spokenSuccess = (targetItem.sound || targetItem.phonics || (targetItem.letter + " से " + targetItem.word)) + "! बहुत बढ़िया!";
+
+        autoSpeak(qCacheKey, promptSpeech, "hi-IN");
+
+        if (appSession.activeHomeworkId && hs) {
+          var curQNum = Math.min((appSession.homeworkAnsweredCount || 0) + 1, hs.targetQuestions || quizPool.length);
+          var totQNum = hs.targetQuestions || quizPool.length;
+          out += '<div style="display:flex; justify-content:space-between; align-items:center; background:#FFF8E1; border:1.5px solid #FFE082; border-radius:12px; padding:8px 12px; margin:6px auto 10px; max-width:420px; font-size:12px; font-weight:900; color:#E65100;">';
+          out += '  <span>📝 Question ' + curQNum + ' / ' + totQNum + '</span>';
+          out += '  <span>⭐ Score: ' + (hs.totalScore || 0) + ' Pts</span>';
+          out += '</div>';
+        }
+
+        out += '<div class="flashcard" onclick="safeAction(function(){ speak(\'' + promptSpeech + '\', \'hi-IN\'); })">';
+        if (isKhali) {
+          out += '  <div class="flashcard-emoji safe-emoji" style="font-size:4.4rem !important; line-height:1.1; margin:8px 0;">🔊</div>';
+          out += '  <div class="touch-speak-item" style="font-size: 24px; font-weight: 900; color: ' + accentColor + ';">' + (isQAnswered ? targetItem.letter : "सुनकर अक्षर चुनें") + '</div>';
+        } else {
+          out += '  <div class="flashcard-emoji safe-emoji" style="font-size:4.6rem !important; line-height:1.1; margin:6px 0;" onclick="event.stopPropagation(); safeAction(function(){ speak(\'' + targetItem.word + '\', \'hi-IN\'); })">' + targetItem.emoji + '</div>';
+          out += '  <div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + targetItem.word + '\', \'hi-IN\'); })" style="font-size: 28px; font-weight: 900; color: ' + accentColor + ';">' + targetItem.word + '</div>';
+        }
+        out += '  <div class="audio-hint">' + cardHint + '</div>';
+        out += '</div>';
+
+        out += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'सही ' + typeLabel + ' चुनो\', \'hi-IN\'); })" style="text-align: center; font-weight: 800; color: #455A64; margin-top: 8px; width: 100%; font-size: 15px;">' + (isKhali ? ("सही " + typeLabel + " चुनें: 🔊") : (targetItem.word + " किस " + typeLabel + " से शुरू होता है? 🔊")) + '</div>';
+
+        out += '<div class="options-grid-2" style="display: grid !important; grid-template-columns: repeat(2, 1fr) !important; gap: 12px !important; max-width: 420px; width: 100%; margin: 14px auto 0 !important;">';
+        for (var qoi = 0; qoi < qOpts.length; qoi++) {
+          var optLet = qOpts[qoi];
+          var isOptOk = (optLet === targetItem.letter);
+          var qBtnCls = "opt-btn letter-bubble hindi-opt-btn";
+          if (isQAnswered) {
+            qBtnCls += isOptOk ? " correct-choice" : " disabled-choice";
+          }
+          var dispTxt = targetItem.letter + " से " + targetItem.word + " " + targetItem.emoji;
+          var wMsg = "गलत उत्तर, फिर से सही " + typeLabel + " चुनो!";
+          out += '<button class="' + qBtnCls + '" style="min-height: 68px !important; font-size: 2.2rem !important; font-weight: 900 !important; border-radius: 14px;" onclick="safeAction(function(){ handleQuizAnswerSubmit(' + isOptOk + ', { key: \'' + qCacheKey + '\', display: \'' + dispTxt + '\', spoken: \'' + spokenSuccess + '\', lang: \'hi-IN\', ansVal: \'' + optLet + '\', wrongMsg: \'' + wMsg + '\' }); })">' + optLet + '</button>';
+        }
+        out += '</div>';
+        out += renderCompletedPreviewCard();
+      }
+      return out;
     }
 
     function renderNurseryView() {
@@ -37091,58 +37257,42 @@ function setNurseryNumSubTab(st) {
         }
       }
 
-      // TAB 4: 🕉️ हिंदी (स्वर व व्यंजन) — 9 समर्पित Sub-tabs
+      // TAB 4: 🕉️ हिंदी स्वर (अ–अः) — Section 1 + Interactive Hindi Games
       else if (tabKey === "swar") {
         if (!appState.nurseryHindiSubTab) appState.nurseryHindiSubTab = "learn_all";
 
         if (filterBar) {
-          filterBar.style.display = "flex";
-          var nHindiPills = [
-            { key: "learn_all", label: "📖 स्वर व व्यंजन सीखें" },
-            { key: "match_pic", label: "✏️ चित्र से मिलान" },
-            { key: "match_same", label: "🔗 समान अक्षर मिलान" },
-            { key: "after_letter", label: "➡️ बाद वाला अक्षर" },
-            { key: "before_letter", label: "⬅️ पहले वाला अक्षर" },
-            { key: "between_letter", label: "↔️ बीच वाला अक्षर" },
-            { key: "missing_letters", label: "🧩 खाली स्थान भरें" },
-            { key: "choose_6", label: "🎯 6 में से सही अक्षर चुनें" },
-            { key: "order_hindi", label: "🔢 सही क्रम में लिखें" }
-          ];
-          var nhpHtml = "";
-          for (var nhpi = 0; nhpi < nHindiPills.length; nhpi++) {
-            var nhp = nHindiPills[nhpi];
-            var nhpCls = "filter-pill" + (appState.nurseryHindiSubTab === nhp.key ? " active" : "");
-            nhpHtml += '<button class="' + nhpCls + '" onclick="event.stopPropagation(); setNurseryHindiSubTab(\'' + nhp.key + '\');">' + nhp.label + '</button>';
+          if (appSession.focusedHomeworkQuiz && appSession.type !== "principal" && appState.nurseryHindiSubTab === "learn_all") {
+            filterBar.style.display = "none";
+          } else {
+            filterBar.style.display = "flex";
+            var nHindiPills = [
+              { key: "learn_all", label: "🕉️ स्वर सीखें व Quiz" },
+              { key: "match_pic", label: "✏️ चित्र से मिलान" },
+              { key: "match_same", label: "🔗 समान अक्षर मिलान" },
+              { key: "after_letter", label: "➡️ बाद वाला अक्षर" },
+              { key: "before_letter", label: "⬅️ पहले वाला अक्षर" },
+              { key: "between_letter", label: "↔️ बीच वाला अक्षर" },
+              { key: "missing_letters", label: "🧩 खाली स्थान भरें" },
+              { key: "choose_6", label: "🎯 6 में से सही अक्षर चुनें" },
+              { key: "order_hindi", label: "🔢 सही क्रम में लिखें" }
+            ];
+            var nhpHtml = "";
+            for (var nhpi = 0; nhpi < nHindiPills.length; nhpi++) {
+              var nhp = nHindiPills[nhpi];
+              var nhpCls = "filter-pill" + (appState.nurseryHindiSubTab === nhp.key ? " active" : "");
+              nhpHtml += '<button class="' + nhpCls + '" onclick="event.stopPropagation(); setNurseryHindiSubTab(\'' + nhp.key + '\');">' + nhp.label + '</button>';
+            }
+            filterBar.innerHTML = nhpHtml;
           }
-          filterBar.innerHTML = nhpHtml;
         }
 
         // =========================================================================
-        // SUB-TAB 1: 📖 स्वर व व्यंजन सीखें (Learn Swar & Vyanjan)
+        // SUB-TAB 1: 🕉️ हिंदी स्वर (अ से अः) — Learn & Interactive Quiz
         // =========================================================================
         if (appState.nurseryHindiSubTab === "learn_all") {
-          var curLearnCat = appState.nurseryHindiLearnCategory || "swar";
-          html += '<div class="mode-switch">';
-          html += '  <button class="mode-btn ' + (curLearnCat === "swar" ? "active" : "") + '" onclick="safeAction(function(){ setNurseryHindiLearnCat(\'swar\'); })">🕉️ स्वर (अ–अः) (13)</button>';
-          html += '  <button class="mode-btn ' + (curLearnCat === "vyanjan" ? "active" : "") + '" onclick="safeAction(function(){ setNurseryHindiLearnCat(\'vyanjan\'); })">🪔 व्यंजन (क–ज्ञ व अतिरिक्त) (39)</button>';
-          html += '</div>';
-
-          var learnList = (curLearnCat === "vyanjan") ? DATA_VYANJAN : DATA_SWAR;
-          var learnVoice = (curLearnCat === "vyanjan") ? "हिंदी व्यंजन. क से ज्ञ तक. कार्ड या चित्र छूकर आवाज़ सुनें" : "हिंदी स्वर. अ से अः तक. कार्ड या चित्र छूकर आवाज़ सुनें";
-          autoSpeak("nurs_h_learn_" + curLearnCat, learnVoice, "hi-IN");
-
-          html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + learnVoice + '\', \'hi-IN\'); })" style="font-size: 14px; font-weight: 800; color: #D84315; text-align: center; margin: 8px 0;">कार्ड या चित्र छूकर आवाज़ सुनें 🔊</div>';
-          html += '<div class="grid-items-container" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(105px, 1fr)); gap: 10px;">';
-          for (var hli = 0; hli < learnList.length; hli++) {
-            var hlItem = learnList[hli];
-            var hlSound = hlItem.sound || hlItem.phonics || (hlItem.letter + " से " + hlItem.word);
-            html += '<div class="item-chip-card hindi-learn-card" onclick="safeAction(function(){ speak(\'' + hlSound + '\', \'hi-IN\'); })">';
-            html += '  <div class="chip-letter" style="color: #D84315; font-size: 2.2rem !important; font-weight: 900 !important; line-height: 1.1;">' + hlItem.letter + '</div>';
-            html += '  <div class="chip-emoji safe-emoji" style="font-size: 3.2rem !important; line-height: 1; margin: 4px 0;" onclick="event.stopPropagation(); safeAction(function(){ speak(\'' + hlItem.word + '\', \'hi-IN\'); })">' + hlItem.emoji + '</div>';
-            html += '  <div class="chip-word" style="font-size: 1.15rem !important; font-weight: 800; color: #4E342E;">' + hlItem.word + '</div>';
-            html += '</div>';
-          }
-          html += '</div>';
+          var swarCat = (appSession.focusedHomeworkQuiz && appState.nurseryHindiLearnCategory === "vyanjan") ? "vyanjan" : "swar";
+          html += renderNurseryHindiInteractiveSection(swarCat);
         }
 
         // =========================================================================
@@ -37568,7 +37718,13 @@ function setNurseryNumSubTab(st) {
         }
       }
 
-            // TAB 5: 🌍 GK (50 Questions)
+      // TAB 5: 🪔 हिंदी व्यंजन (क–ज्ञ) — Section 2 (Learn + Interactive Quiz)
+      else if (tabKey === "vyanjan") {
+        if (filterBar) filterBar.style.display = "none";
+        html += renderNurseryHindiInteractiveSection("vyanjan");
+      }
+
+      // TAB 6: 🌍 GK (50 Questions)
       else if (tabKey === "gk") {
         html += renderGkView("nursery");
       }
