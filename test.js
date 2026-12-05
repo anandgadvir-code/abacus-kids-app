@@ -9,12 +9,27 @@ console.log('================================================================\n'
 
 let passCount = 0;
 let failCount = 0;
+const pendingTests = [];
 
 function runTest(name, fn) {
   try {
-    fn();
-    console.log('✅ PASS:', name);
-    passCount++;
+    const res = fn();
+    if (res && typeof res.then === 'function') {
+      const p = res.then(
+        () => {
+          console.log('✅ PASS:', name);
+          passCount++;
+        },
+        (err) => {
+          console.error('❌ FAIL:', name, err && err.message ? err.message : err);
+          failCount++;
+        }
+      );
+      pendingTests.push(p);
+    } else {
+      console.log('✅ PASS:', name);
+      passCount++;
+    }
   } catch (err) {
     console.error('❌ FAIL:', name, err.message);
     failCount++;
@@ -1722,12 +1737,208 @@ runTest('Hindi Quiz Audio Syllable Speech (Matra & Bina-Matra) & Zero Legacy Jod
   assert(indexHtml.includes('APP_BUILD_VERSION = "2026.11.28-v5"'), 'APP_BUILD_VERSION must be 2026.11.28-v5');
 });
 
-console.log('\n----------------------------------------------------------------');
-console.log(`TEST SUMMARY: ${passCount} PASSED, ${failCount} FAILED`);
-console.log('----------------------------------------------------------------');
+// TEST 45: Immediate Refresh Sync from ERP public.students (Boot, visibilitychange, focus, Manual Refresh Button)
+runTest('Immediate Refresh Sync updates active class, profile, siblings & homework without re-login', async () => {
+  const indexHtml = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const wwwHtml = fs.readFileSync(path.join(__dirname, 'www', 'index.html'), 'utf8');
 
-if (failCount > 0) {
-  process.exit(1);
-} else {
-  console.log('ALL TESTS PASSED SUCCESSFULLY! 🚀');
-}
+  // 1. Both index.html and www/index.html have valid JS syntax
+  [indexHtml, wwwHtml].forEach((doc, idx) => {
+    const sStart = doc.indexOf('<script>');
+    const sEnd = doc.lastIndexOf('</script>');
+    assert(sStart !== -1 && sEnd !== -1, `Script tags missing in target ${idx}`);
+    new Function(doc.substring(sStart + 8, sEnd));
+  });
+
+  // 2. Source contracts for immediate refresh triggers, dedupe, and buttons
+  assert(indexHtml.includes('function syncActiveStudentOnRefresh'), 'syncActiveStudentOnRefresh function missing');
+  assert(indexHtml.includes('_syncActiveStudentPromise'), 'In-flight request deduplication promise missing');
+  assert(indexHtml.includes('btn-refresh-student-header'), 'Compact header refresh button missing');
+  assert(indexHtml.includes('btn-refresh-student-home'), 'Student home header refresh button missing');
+  assert(indexHtml.includes('visibilitychange'), 'visibilitychange listener missing');
+  assert(indexHtml.includes('photo_url,roll_no,section_id'), 'public.students select must include photo_url, roll_no, section_id');
+
+  // 3. Sandbox simulation: Stale Nursery student reloads -> ERP returns LKG + updated photo/roll/section + sibling update
+  const store = {
+    taa_kids_student_session: JSON.stringify({
+      login_id: 'TAA-101',
+      student_id: 'TAA-101',
+      admission_no: 'TAA-101',
+      student_name: 'Old Name',
+      student_class: 'Nursery',
+      class_name: 'Nursery',
+      class: 'Nursery',
+      school_id: 'the-abacus-academy',
+      udise_code: '08150803534',
+      points: 20
+    }),
+    taa_kids_saved_students: JSON.stringify([
+      {
+        login_id: 'TAA-101',
+        student_id: 'TAA-101',
+        student_name: 'Old Name',
+        student_class: 'Nursery',
+        school_id: 'the-abacus-academy',
+        udise_code: '08150803534'
+      },
+      {
+        login_id: 'TAA-102',
+        student_id: 'TAA-102',
+        student_name: 'Sibling One',
+        student_class: 'LKG',
+        school_id: 'the-abacus-academy',
+        udise_code: '08150803534'
+      }
+    ])
+  };
+
+  let fetchedHwClasses = [];
+  let renderCount = 0;
+  let headerRenderCount = 0;
+
+  const extractFn = (name) => {
+    const m = indexHtml.match(new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\([\\s\\S]*?^    \\}`, 'm'));
+    if (!m) throw new Error(`Could not extract ${name}`);
+    return m[0];
+  };
+
+  const sandboxFactory = new Function(`
+    var localStorage = arguments[0];
+    var SUPABASE_CONFIG = { url: "https://example.supabase.co", anonKey: "anon" };
+    var SCHOOLS_CONFIG = { "the-abacus-academy": { name: "The Abacus Academy" } };
+    var DEFAULT_SCHOOL_STUDENTS = { "the-abacus-academy": [] };
+    var appState = { section: "home", stars: 0 };
+    var appSession = {
+      type: "parent",
+      role: "student",
+      schoolId: "the-abacus-academy",
+      parentClass: "Nursery",
+      student: JSON.parse(localStorage.getItem("taa_kids_student_session")),
+      focusedHomeworkQuiz: null
+    };
+    var _studentHwFetchedMap = {};
+    var _studentSessionRefreshPromise = null;
+    var document = { getElementById: function() { return null; } };
+    function getActiveSchoolId() { return "the-abacus-academy"; }
+    function normalizeAssignedClass(c) { return c; }
+    function normalizeStudentClass(c, fb) {
+      var s = String(c || "").trim();
+      if (/lkg/i.test(s)) return "LKG";
+      if (/ukg/i.test(s)) return "UKG";
+      if (/nur/i.test(s)) return "Nursery";
+      return s || fb || "Nursery";
+    }
+    function resolveHomeworkSchoolId(s) { return s === "08150803534" ? "the-abacus-academy" : (s || "the-abacus-academy"); }
+    function getUdiseCodeForSchool() { return "08150803534"; }
+    function getSchoolDisplayMeta() { return { name: "The Abacus Academy" }; }
+    function getStudentRewardCounts() { return {}; }
+    function updateLocalStudentAccount() {}
+    function getLocalCachedSchoolStudents() { return []; }
+    function saveLocalCachedSchoolStudents() {}
+    function syncHeaderPointsUI() {}
+    function isValidUuid() { return false; }
+    var _hooks = arguments[1];
+    function showToast() {}
+    function renderHeaderStatus() { _hooks.onHeaderRender(); }
+    function renderHome() { _hooks.onHomeRender(); }
+    async function syncHomeworkFromSupabase() { return []; }
+    async function fetchStudentHomeworkFromSupabase(cls) { _hooks.onHwFetch(cls); return []; }
+    async function supabaseRest() { return []; }
+    async function erpRestRequest(client, ep) {
+      if (ep.includes("TAA-101")) {
+        return [{
+          id: "erp-uuid-101",
+          admission_no: "TAA-101",
+          student_name: "Aarav Updated",
+          class_id: "cls-lkg",
+          school_id: "the-abacus-academy",
+          status: "active",
+          photo_url: "https://cdn.example/aarav.jpg",
+          roll_no: "14",
+          classes: { class_name: "LKG" },
+          sections: { section_name: "B" }
+        }];
+      }
+      if (ep.includes("TAA-102")) {
+        return [{
+          id: "erp-uuid-102",
+          admission_no: "TAA-102",
+          student_name: "Sibling Promoted",
+          class_id: "cls-ukg",
+          school_id: "the-abacus-academy",
+          status: "active",
+          classes: { class_name: "UKG" }
+        }];
+      }
+      return [];
+    }
+    async function fetchErpClassesMap() { return { "cls-lkg": "LKG", "cls-ukg": "UKG" }; }
+    var SAVED_STUDENTS_STORAGE_KEY = "taa_kids_saved_students";
+    ${extractFn('getSavedStudentProfiles')}
+    ${extractFn('saveSavedStudentProfiles')}
+    ${extractFn('isSameSavedStudent')}
+    ${extractFn('saveStudentProfileToDevice')}
+    ${extractFn('resolveUdiseAndSchool')}
+    ${extractFn('normalizeFetchedStudentRecord')}
+    ${extractFn('getErpQueryClientForSchool')}
+    ${extractFn('resolveErpClassName')}
+    ${extractFn('fetchErpLiveStudentRecord')}
+    ${extractFn('doesStudentMatchSchool')}
+    ${extractFn('fetchLatestStudentFromSupabase')}
+    ${extractFn('applyFreshStudentSession')}
+    ${extractFn('refreshActiveStudentSessionFromSupabase')}
+    var _syncActiveStudentPromise = null;
+    var _lastAutoStudentSyncAt = 0;
+    ${extractFn('syncActiveStudentOnRefresh')}
+    return {
+      syncActiveStudentOnRefresh: syncActiveStudentOnRefresh,
+      getState: function() { return { appSession: appSession }; }
+    };
+  `);
+
+  const hooks = {
+    onHeaderRender: () => { headerRenderCount++; },
+    onHomeRender: () => { renderCount++; },
+    onHwFetch: (cls) => { fetchedHwClasses.push(cls); }
+  };
+  const lsMock = {
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; }
+  };
+  const sim = sandboxFactory(lsMock, hooks);
+  // Also trigger two overlapping refresh calls to verify deduplication
+  const p1 = sim.syncActiveStudentOnRefresh({ force: true, rerender: true });
+  const p2 = sim.syncActiveStudentOnRefresh({ rerender: true });
+  assert.strictEqual(p1, p2, 'Overlapping refresh calls must deduplicate via shared in-flight promise');
+  const updated = await p1;
+
+  const st = sim.getState().appSession;
+  assert.strictEqual(st.parentClass, 'LKG', 'Active class must immediately update from Nursery to LKG on refresh');
+  assert.strictEqual(st.student.student_class, 'LKG', 'appSession.student.student_class must become LKG');
+  assert.strictEqual(st.student.student_name, 'Aarav Updated', 'Updated student name must overwrite stale name');
+  assert.strictEqual(st.student.photo_url, 'https://cdn.example/aarav.jpg', 'Photo URL must sync from ERP');
+  assert.strictEqual(st.student.roll_no, '14', 'Roll no must sync from ERP');
+  assert.strictEqual(st.student.section, 'B', 'Section must sync from ERP');
+  assert.strictEqual(updated.student_class, 'LKG');
+
+  const persistedSession = JSON.parse(store.taa_kids_student_session);
+  assert.strictEqual(persistedSession.student_class, 'LKG', 'localStorage session must be overwritten with LKG');
+  const persistedSiblings = JSON.parse(store.taa_kids_saved_students);
+  const sibTwo = persistedSiblings.find((s) => s.login_id === 'TAA-102');
+  assert.strictEqual(sibTwo.student_class, 'UKG', 'Linked sibling in localStorage must also update to UKG');
+  assert(fetchedHwClasses.includes('LKG'), 'Homework for new class LKG must be fetched immediately');
+  assert(renderCount >= 1 && headerRenderCount >= 1, 'Screen and header must re-render after class update');
+});
+
+Promise.all(pendingTests).then(() => {
+  console.log('\n----------------------------------------------------------------');
+  console.log(`TEST SUMMARY: ${passCount} PASSED, ${failCount} FAILED`);
+  console.log('----------------------------------------------------------------');
+
+  if (failCount > 0) {
+    process.exit(1);
+  } else {
+    console.log('ALL TESTS PASSED SUCCESSFULLY! 🚀');
+  }
+});
