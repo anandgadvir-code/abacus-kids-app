@@ -2732,10 +2732,132 @@
       return /[\u0900-\u097F]/.test(str);
     }
 
+    function resolveTargetSpeechLang(text, explicitLang) {
+      var str = String(text || "");
+      if (containsHindi(str)) {
+        if (explicitLang && String(explicitLang).toLowerCase().indexOf("hi") === 0) {
+          return explicitLang;
+        }
+        return "hi-IN";
+      }
+      // Strictly route non-Devanagari (English/Numeric) text to an English voice (never hi-IN)
+      if (explicitLang && String(explicitLang).toLowerCase().indexOf("en") === 0) {
+        return explicitLang;
+      }
+      return "en-IN";
+    }
+
+    function selectBestSpeechVoice(targetLang) {
+      var voices = (typeof availableVoices !== "undefined" && availableVoices && availableVoices.length > 0)
+        ? availableVoices
+        : ((typeof window !== "undefined" && window.speechSynthesis && typeof window.speechSynthesis.getVoices === "function")
+            ? (window.speechSynthesis.getVoices() || [])
+            : []);
+      if (!voices || voices.length === 0) return null;
+
+      var normTarget = String(targetLang || "en-IN").toLowerCase();
+      var prefix = normTarget.slice(0, 2);
+
+      if (prefix === "en") {
+        return (
+          voices.find(function(v) { return v.lang && v.lang.toLowerCase() === "en-in"; }) ||
+          voices.find(function(v) { return v.lang && v.lang.toLowerCase() === "en-us"; }) ||
+          voices.find(function(v) { return v.lang && v.lang.toLowerCase() === "en-gb"; }) ||
+          voices.find(function(v) { return v.lang && v.lang.toLowerCase().indexOf("en") === 0; }) ||
+          null
+        );
+      }
+      if (prefix === "hi") {
+        return (
+          voices.find(function(v) { return v.lang && v.lang.toLowerCase() === "hi-in"; }) ||
+          voices.find(function(v) { return v.lang && v.lang.toLowerCase().indexOf("hi") === 0; }) ||
+          null
+        );
+      }
+      return (
+        voices.find(function(v) { return v.lang && v.lang.toLowerCase() === normTarget; }) ||
+        voices.find(function(v) { return v.lang && v.lang.toLowerCase().indexOf(prefix) === 0; }) ||
+        null
+      );
+    }
+
+    function buildSoundCardSpeech(item) {
+      if (!item || typeof item !== "object") {
+        return { text: "", lang: "en-IN" };
+      }
+      var rawLetter = String(item.letter || item.sound || "").trim();
+      var rawWord = String(item.word || "").trim();
+      var rawSpoken = String(item.spoken || item.phonics || item.sound || "").trim();
+      var isHindi = containsHindi(rawLetter) || containsHindi(rawWord) || containsHindi(rawSpoken);
+
+      if (isHindi) {
+        if (rawLetter && rawWord && rawWord !== "खाली") {
+          return { text: rawLetter + " से " + rawWord, lang: "hi-IN" };
+        }
+        if (rawLetter) {
+          return { text: rawLetter, lang: "hi-IN" };
+        }
+        return { text: rawSpoken.replace(/खाली/g, "").trim() || rawWord, lang: "hi-IN" };
+      }
+
+      if (rawLetter && rawWord) {
+        return { text: rawLetter + " for " + rawWord, lang: "en-IN" };
+      }
+      var cleanedEng = (rawSpoken || rawWord || rawLetter)
+        .replace(/\/[^/]+\//g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      return { text: cleanedEng, lang: "en-IN" };
+    }
+
+    var _phonicsPlayAllState = { active: false, timer: null, index: 0 };
+
+    function stopAllNurseryPhonicsSounds(skipRerender) {
+      _phonicsPlayAllState.active = false;
+      if (_phonicsPlayAllState.timer) {
+        clearTimeout(_phonicsPlayAllState.timer);
+        _phonicsPlayAllState.timer = null;
+      }
+      try {
+        if (typeof window !== "undefined" && window.speechSynthesis) {
+          window.speechSynthesis.cancel();
+        }
+      } catch (e) {}
+      if (!skipRerender && appState.section === "nursery" && getActiveTabKey() === "phonics") {
+        renderCurrentView();
+      }
+    }
+
+    function playAllNurseryPhonicsSounds() {
+      stopAllNurseryPhonicsSounds(true);
+      var activeList = DATA_NURSERY_PHONICS_AZ.concat(DATA_NURSERY_PHONICS_EXTRA);
+      if (appState.nurseryPhonicsFilter === "az") activeList = DATA_NURSERY_PHONICS_AZ;
+      if (appState.nurseryPhonicsFilter === "extra") activeList = DATA_NURSERY_PHONICS_EXTRA;
+      if (!activeList || activeList.length === 0) return;
+
+      _phonicsPlayAllState.active = true;
+      _phonicsPlayAllState.index = 0;
+      renderCurrentView();
+
+      function speakNextPhonicsItem() {
+        if (!_phonicsPlayAllState.active) return;
+        if (_phonicsPlayAllState.index >= activeList.length) {
+          stopAllNurseryPhonicsSounds(false);
+          return;
+        }
+        var curItem = activeList[_phonicsPlayAllState.index];
+        var speechObj = buildSoundCardSpeech(curItem);
+        _phonicsPlayAllState.index++;
+        speak(speechObj.text, speechObj.lang);
+        _phonicsPlayAllState.timer = setTimeout(speakNextPhonicsItem, 1900);
+      }
+      speakNextPhonicsItem();
+    }
+
     function speak(text, lang) {
       if (!appSoundEnabled || !text) return;
       var cleanText = String(text).replace(/___+/g, 'blank');
-      var targetLang = lang || (containsHindi(cleanText) ? "hi-IN" : "en-IN");
+      var targetLang = resolveTargetSpeechLang(cleanText, lang);
 
       // Non-blocking asynchronous TTS invocation so rendering thread never freezes
       setTimeout(function() {
@@ -2769,17 +2891,17 @@
       if (!window.speechSynthesis) return;
       try {
         try { window.speechSynthesis.cancel(); } catch(e) {}
+        var resolvedLang = resolveTargetSpeechLang(text, targetLang);
         var utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = targetLang;
+        var matchedVoice = selectBestSpeechVoice(resolvedLang);
+        if (matchedVoice) {
+          utterance.voice = matchedVoice;
+          utterance.lang = matchedVoice.lang || resolvedLang;
+        } else {
+          utterance.lang = resolvedLang;
+        }
         utterance.rate = 0.88;
         utterance.pitch = 1.05;
-
-        if (availableVoices.length > 0) {
-          var matchedVoice = availableVoices.find(function(v) {
-            return v.lang && v.lang.toLowerCase().indexOf(targetLang.toLowerCase().slice(0, 2)) !== -1;
-          });
-          if (matchedVoice) utterance.voice = matchedVoice;
-        }
 
         window.speechSynthesis.speak(utterance);
       } catch (e) {}
@@ -33971,6 +34093,7 @@ var DATA_UKG_MATH_ADDITION = [
     }
 
     function setTab(target) {
+      if (typeof stopAllNurseryPhonicsSounds === "function") stopAllNurseryPhonicsSounds(true);
       lastUtteranceKey = "";
       appState.quizIndex = 0;
       appState.mode = "learn";
@@ -35375,6 +35498,7 @@ function setNurseryNumSubTab(st) {
     }
 
     function setNurseryPhonicsFilter(f) {
+      stopAllNurseryPhonicsSounds(true);
       appState.nurseryPhonicsFilter = f;
       appState.quizIndex = 0;
       resetQuizQuestionState();
@@ -36468,24 +36592,35 @@ function setNurseryNumSubTab(st) {
 
         if (appState.mode === "learn") {
           autoSpeak("nursery_phonics_learn_" + appState.nurseryPhonicsFilter, "Nursery Phonic Sounds. Tap any card to hear the sound!", "en-IN");
-          html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'Nursery Phonic Sounds. Tap any card to hear the sound!\', \'en-IN\'); })" style="font-size: 13px; font-weight: bold; color: #546E7A; margin-bottom: 8px; text-align: center; width: 100%;">Tap card or picture to hear sound 🔊</div>';
+          html += '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; max-width:440px; margin:0 auto 10px;">';
+          html += '  <div class="touch-speak-item" onclick="safeAction(function(){ speak(\'Nursery Phonic Sounds. Tap any card to hear the sound!\', \'en-IN\'); })" style="font-size: 13px; font-weight: bold; color: #546E7A;">Tap card or picture to hear sound 🔊</div>';
+          if (_phonicsPlayAllState && _phonicsPlayAllState.active) {
+            html += '  <button type="button" onclick="safeAction(function(){ stopAllNurseryPhonicsSounds(); })" style="background:#FFEBEE; color:#C62828; border:1.5px solid #EF9A9A; border-radius:10px; padding:6px 12px; font-size:12px; font-weight:900; cursor:pointer;">⏹️ Stop Playing</button>';
+          } else {
+            html += '  <button type="button" onclick="safeAction(function(){ playAllNurseryPhonicsSounds(); })" style="background:#EDE7F6; color:#4A148C; border:1.5px solid #CE93D8; border-radius:10px; padding:6px 12px; font-size:12px; font-weight:900; cursor:pointer;">🔊 Play All Sounds</button>';
+          }
+          html += '</div>';
           html += '<div class="grid-items-container">';
           for (var pi = 0; pi < activeList.length; pi++) {
             var pItem = activeList[pi];
             var pHeading = pItem.letter || pItem.sound || "";
             var pSound = pItem.sound || pItem.spoken || "";
-            html += '<div class="item-chip-card" onclick="safeAction(function(){ speak(\'' + pHeading + '! ' + pSound + ' for ' + pItem.word + '\', \'en-IN\'); })">';
+            var pSpeech = buildSoundCardSpeech(pItem);
+            var safeCardText = pSpeech.text.replace(/'/g, "\\'");
+            var safeWordText = String(pItem.word || "").replace(/'/g, "\\'");
+            var wordLang = containsHindi(pItem.word) ? "hi-IN" : "en-IN";
+            html += '<div class="item-chip-card" onclick="safeAction(function(){ speak(\'' + safeCardText + '\', \'' + pSpeech.lang + '\'); })">';
             html += '  <div class="chip-letter" style="color: #6A1B9A;">' + pHeading + '</div>';
-            html += '  <div class="chip-emoji safe-emoji" onclick="event.stopPropagation(); safeAction(function(){ speak(\'' + pItem.word + '\', \'en-IN\'); })">' + pItem.emoji + '</div>';
+            html += '  <div class="chip-emoji safe-emoji" onclick="event.stopPropagation(); safeAction(function(){ speak(\'' + safeWordText + '\', \'' + wordLang + '\'); })">' + pItem.emoji + '</div>';
             html += '  <div class="chip-word" style="font-weight: 800; font-size: 15px; color: #4A148C;">' + pItem.word + '</div>';
-            html += '  <div style="font-size: 11px; font-weight: bold; color: #8E24AA; margin-top: 2px;">' + pSound + '</div>';
+            html += '  <div style="font-size: 11px; font-weight: bold; color: #8E24AA; margin-top: 2px;">' + (pSpeech.lang === "en-IN" ? pSpeech.text : pSound) + '</div>';
             html += '</div>';
           }
           html += '</div>';
         } else {
           var pTarget = activeList[appState.quizIndex % activeList.length];
           var pHeadingT = pTarget.letter || pTarget.sound || "";
-          var pSoundT = pTarget.sound || pTarget.spoken || "";
+          var pTargetSpeech = buildSoundCardSpeech(pTarget);
           var pCacheKey = "nurs_phonics_" + appState.nurseryPhonicsFilter + "_" + appState.quizIndex;
           var pOpts = getShuffledOptions(pCacheKey, function() {
             var opts = [pHeadingT];
@@ -36497,16 +36632,17 @@ function setNurseryNumSubTab(st) {
             return fisherYatesShuffle(opts);
           });
           var isPhonicsAnswered = (quizState.isAnswered && quizState.activeKey === pCacheKey);
+          var qPromptSpeech = "Which letter starts the word " + pTarget.word + "?";
 
-          autoSpeak(pCacheKey, "Which letter makes the sound " + pSoundT + " for " + pTarget.word + "?", "en-IN");
+          autoSpeak(pCacheKey, qPromptSpeech, pTargetSpeech.lang);
 
-          html += '<div class="flashcard" onclick="safeAction(function(){ speak(\'' + pSoundT + ' for ' + pTarget.word + '\', \'en-IN\'); })">';
-          html += '  <div class="flashcard-emoji safe-emoji" onclick="event.stopPropagation(); safeAction(function(){ speak(\'' + pTarget.word + '\', \'en-IN\'); })">' + pTarget.emoji + '</div>';
-          html += '  <div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + pTarget.word + '\', \'en-IN\'); })" style="font-size: 26px; font-weight: 800; color: #2C3E50;">' + (isPhonicsAnswered ? pTarget.word : "___") + '</div>';
-          html += '  <div class="audio-hint">🔊 ' + pSoundT + ' for ' + pTarget.word + '</div>';
+          html += '<div class="flashcard" onclick="safeAction(function(){ speak(\'' + pTargetSpeech.text.replace(/'/g, "\\'") + '\', \'' + pTargetSpeech.lang + '\'); })">';
+          html += '  <div class="flashcard-emoji safe-emoji" onclick="event.stopPropagation(); safeAction(function(){ speak(\'' + String(pTarget.word || "").replace(/'/g, "\\'") + '\', \'' + pTargetSpeech.lang + '\'); })">' + pTarget.emoji + '</div>';
+          html += '  <div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + String(pTarget.word || "").replace(/'/g, "\\'") + '\', \'' + pTargetSpeech.lang + '\'); })" style="font-size: 26px; font-weight: 800; color: #2C3E50;">' + (isPhonicsAnswered ? pTarget.word : "___") + '</div>';
+          html += '  <div class="audio-hint">🔊 ' + pTargetSpeech.text + '</div>';
           html += '</div>';
 
-          html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'Which letter makes the sound ' + pSoundT + ' for ' + pTarget.word + '?\', \'en-IN\'); })" style="font-size: 15px; font-weight: 800; color: #546E7A; margin-top: 8px;">Which letter makes this initial sound? 🔊</div>';
+          html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + qPromptSpeech.replace(/'/g, "\\'") + '\', \'' + pTargetSpeech.lang + '\'); })" style="font-size: 15px; font-weight: 800; color: #546E7A; margin-top: 8px;">Which letter makes this initial sound? 🔊</div>';
 
           html += '<div class="options-grid-2" style="display: grid !important; grid-template-columns: repeat(2, 1fr) !important; gap: 14px !important; width: 100% !important; max-width: 360px !important; margin: 14px auto 0 !important;">';
           for (var poi = 0; poi < pOpts.length; poi++) {
@@ -36515,7 +36651,7 @@ function setNurseryNumSubTab(st) {
             if (isPhonicsAnswered) {
               pBtnCls += isPOk ? " correct-choice" : " disabled-choice";
             }
-            html += '<button class="' + pBtnCls + '" style="min-width: 74px !important; min-height: 66px !important; font-size: 1.75rem !important; font-weight: 900 !important; width: 100%;" onclick="safeAction(function(){ handleNurseryPhonicsAns(' + isPOk + ', \'' + pOpts[poi] + '\', \'' + pTarget.word + '\', \'' + pTarget.emoji + '\', \'' + pSoundT + '\'); })">' + pOpts[poi] + '</button>';
+            html += '<button class="' + pBtnCls + '" style="min-width: 74px !important; min-height: 66px !important; font-size: 1.75rem !important; font-weight: 900 !important; width: 100%;" onclick="safeAction(function(){ handleNurseryPhonicsAns(' + isPOk + ', \'' + pOpts[poi] + '\', \'' + String(pTarget.word || "").replace(/'/g, "\\'") + '\', \'' + pTarget.emoji + '\', \'' + pTargetSpeech.text.replace(/'/g, "\\'") + '\'); })">' + pOpts[poi] + '</button>';
           }
           html += '</div>';
           html += renderCompletedPreviewCard();
@@ -41458,11 +41594,12 @@ function setNurseryNumSubTab(st) {
        ========================================================= */
     function handleNurseryPhonicsAns(isCorrect, letter, word, emoji, sound) {
       speak(letter, "en-IN");
+      var cleanPhrase = (letter && word) ? (letter + " for " + word) : (sound || letter || "");
       var cacheKey = "nurs_phonics_" + appState.nurseryPhonicsFilter + "_" + appState.quizIndex;
       handleQuizAnswerSubmit(isCorrect, {
         key: cacheKey,
-        display: (emoji || "") + " " + (word || "") + " starts with " + letter + "! (" + (sound || "") + ")",
-        spoken: letter + "! " + (sound || "") + " for " + (word || "") + "! Well done!",
+        display: (emoji || "") + " " + cleanPhrase,
+        spoken: cleanPhrase + "! Well done!",
         lang: "en-IN",
         ansVal: letter,
         wrongMsg: "Wrong sound, listen and try again!"
