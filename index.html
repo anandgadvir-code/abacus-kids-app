@@ -5596,14 +5596,221 @@
       return getLocalCachedSchoolStudents(schoolId);
     }
 
+    function getPendingHomeworkSubmissionsQueue(schoolId) {
+      schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
+      try {
+        var raw = localStorage.getItem("taa_pending_hw_submissions_" + schoolId);
+        if (raw) {
+          var arr = JSON.parse(raw);
+          return Array.isArray(arr) ? arr : [];
+        }
+      } catch(e) {}
+      return [];
+    }
+
+    function savePendingHomeworkSubmissionsQueue(schoolId, queue) {
+      schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
+      try {
+        localStorage.setItem("taa_pending_hw_submissions_" + schoolId, JSON.stringify(Array.isArray(queue) ? queue : []));
+      } catch(e) {}
+    }
+
+    function normalizeSubmissionRecord(sub, fallbackSchoolId, isRemote) {
+      if (!sub || typeof sub !== "object") return null;
+      var sId = resolveHomeworkSchoolId(sub.school_id || fallbackSchoolId || getActiveSchoolId());
+      var stuId = String(sub.student_id || sub.login_id || sub.admission_no || "").trim();
+      var loginId = String(sub.login_id || sub.student_id || sub.admission_no || "").trim();
+      var cls = normalizeStudentClass(sub.student_class || sub.class_name || sub.class, "Nursery");
+      return Object.assign({}, sub, {
+        id: String(sub.id || ("SUB-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6))),
+        school_id: sId,
+        homework_id: String(sub.homework_id || "").trim(),
+        student_id: stuId,
+        login_id: loginId,
+        student_name: String(sub.student_name || "Student").trim(),
+        class_name: cls,
+        student_class: cls,
+        subject: String(sub.subject || "").trim(),
+        topic: String(sub.topic || "").trim(),
+        status: sub.status || "completed",
+        points_earned: Number(sub.points_earned != null ? sub.points_earned : (sub.total_score || 0)),
+        total_score: Number(sub.total_score != null ? sub.total_score : (sub.points_earned || 0)),
+        completed_at: sub.completed_at || new Date().toISOString(),
+        synced_to_remote: (typeof isRemote === "boolean") ? isRemote : (sub.synced_to_remote !== false)
+      });
+    }
+
+    function buildRemoteSubmissionPayload(subRecord) {
+      return {
+        id: String(subRecord.id || ("SUB-" + Date.now())),
+        school_id: resolveHomeworkSchoolId(subRecord.school_id || getActiveSchoolId()),
+        homework_id: String(subRecord.homework_id || "").trim(),
+        student_id: String(subRecord.student_id || subRecord.login_id || "STU-1").trim(),
+        student_name: String(subRecord.student_name || "Student").trim(),
+        class_name: String(subRecord.class_name || subRecord.student_class || "Nursery").trim(),
+        status: subRecord.status || "completed",
+        submission_type: subRecord.submission_type || "quiz",
+        photo_url: subRecord.photo_url || null,
+        notes: subRecord.notes || "",
+        points_earned: Number(subRecord.points_earned != null ? subRecord.points_earned : 30.0),
+        zero_mistake_bonus: Number(subRecord.zero_mistake_bonus || 0.0),
+        total_score: Number(subRecord.total_score != null ? subRecord.total_score : 30.0),
+        wrong_taps: Number(subRecord.wrong_taps || 0),
+        completed_at: subRecord.completed_at || new Date().toISOString()
+      };
+    }
+
+    async function postSubmissionToSupabaseWithFallback(subRecord) {
+      var remotePayload = buildRemoteSubmissionPayload(subRecord);
+      try {
+        await supabaseRest("/kids_homework_submissions", {
+          method: "POST",
+          prefer: "resolution=merge-duplicates,return=representation",
+          body: remotePayload
+        });
+        return true;
+      } catch(err) {
+        var msg = String((err && (err.message || err.details || err.hint)) || err || "");
+        if (err && (String(err.code) === "23505" || msg.indexOf("duplicate key") !== -1 || msg.indexOf("already exists") !== -1)) {
+          return true;
+        }
+        try {
+          await supabaseRest("/kids_homework_submissions", {
+            method: "POST",
+            body: remotePayload
+          });
+          return true;
+        } catch(err2) {
+          var msg2 = String((err2 && (err2.message || err2.details || err2.hint)) || err2 || "");
+          if (err2 && (String(err2.code) === "23505" || msg2.indexOf("duplicate key") !== -1)) {
+            return true;
+          }
+          throw err2;
+        }
+      }
+    }
+
+    async function flushPendingHomeworkSubmissions(schoolId) {
+      schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
+      var queue = getPendingHomeworkSubmissionsQueue(schoolId);
+      if (!queue.length) return { flushed: 0, remaining: 0 };
+
+      var remaining = [];
+      var flushed = 0;
+      var syncedIds = {};
+
+      for (var qi = 0; qi < queue.length; qi++) {
+        var qItem = normalizeSubmissionRecord(queue[qi], schoolId, false);
+        if (!qItem) continue;
+        try {
+          var ok = await postSubmissionToSupabaseWithFallback(qItem);
+          if (ok) {
+            flushed++;
+            syncedIds[qItem.id] = true;
+          } else {
+            remaining.push(qItem);
+          }
+        } catch(e) {
+          remaining.push(qItem);
+        }
+      }
+
+      savePendingHomeworkSubmissionsQueue(schoolId, remaining);
+
+      if (flushed > 0) {
+        var allSubs = getAllSubmissionsList(schoolId).map(function(s) {
+          if (s && syncedIds[String(s.id)]) {
+            return Object.assign({}, s, { synced_to_remote: true });
+          }
+          return s;
+        });
+        saveAllSubmissionsList(schoolId, allSubs);
+      }
+
+      return { flushed: flushed, remaining: remaining.length };
+    }
+
+    function enqueueHomeworkSubmissionLocally(rawSubRecord, schoolId) {
+      schoolId = resolveHomeworkSchoolId(schoolId || rawSubRecord.school_id || getActiveSchoolId());
+      var subRecord = normalizeSubmissionRecord(rawSubRecord, schoolId, false);
+      if (!subRecord) return null;
+
+      var stuKey = String(subRecord.student_id || subRecord.login_id).trim().toLowerCase();
+      var hwKey = String(subRecord.homework_id).trim();
+
+      var subList = getAllSubmissionsList(schoolId).filter(function(s) {
+        if (!s) return false;
+        return !(String(s.homework_id || "").trim() === hwKey && String(s.student_id || s.login_id || "").trim().toLowerCase() === stuKey);
+      });
+      subList.unshift(subRecord);
+      saveAllSubmissionsList(schoolId, subList);
+
+      var pending = getPendingHomeworkSubmissionsQueue(schoolId).filter(function(p) {
+        if (!p) return false;
+        return !(String(p.homework_id || "").trim() === hwKey && String(p.student_id || p.login_id || "").trim().toLowerCase() === stuKey);
+      });
+      pending.unshift(subRecord);
+      savePendingHomeworkSubmissionsQueue(schoolId, pending);
+      return { schoolId: schoolId, subRecord: subRecord };
+    }
+
+    async function submitHomeworkCompletionRecord(rawSubRecord, schoolId) {
+      var enqueued = enqueueHomeworkSubmissionLocally(rawSubRecord, schoolId);
+      if (!enqueued) return null;
+      try {
+        await flushPendingHomeworkSubmissions(enqueued.schoolId);
+      } catch(e) {}
+      return getStudentHomeworkSubmission(enqueued.subRecord.student_id, enqueued.subRecord.homework_id, enqueued.schoolId) || enqueued.subRecord;
+    }
+
     async function syncSubmissionsFromSupabase(schoolId) {
       schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
       syncSchoolStudentsFromSupabase(schoolId).catch(function(){});
       try {
-        var res = await supabaseRest("/kids_homework_submissions?school_id=eq." + encodeURIComponent(schoolId));
+        await flushPendingHomeworkSubmissions(schoolId);
+      } catch(e) {}
+
+      try {
+        var scope = (typeof resolveSchoolStudentQueryScope === "function") ? resolveSchoolStudentQueryScope(schoolId) : { udiseCode: getUdiseCodeForSchool(schoolId) };
+        var schoolFilter = "school_id=eq." + encodeURIComponent(schoolId);
+        if (scope && scope.udiseCode && scope.udiseCode !== schoolId) {
+          schoolFilter = "or=(school_id.eq." + encodeURIComponent(schoolId) + ",school_id.eq." + encodeURIComponent(scope.udiseCode) + ")";
+        }
+        var res = await supabaseRest("/kids_homework_submissions?" + schoolFilter + "&order=completed_at.desc");
         if (Array.isArray(res)) {
-          saveAllSubmissionsList(schoolId, res);
-          return res;
+          var pendingQueue = getPendingHomeworkSubmissionsQueue(schoolId);
+          var hwById = {};
+          getAllHomeworkList(schoolId).forEach(function(h) {
+            if (h && h.id) hwById[String(h.id).trim()] = h;
+          });
+
+          var mergedMap = {};
+          var mergedList = [];
+          function addSubmission(raw, isRem) {
+            var norm = normalizeSubmissionRecord(raw, schoolId, isRem);
+            if (!norm) return;
+            var hwMeta = hwById[norm.homework_id];
+            if (hwMeta) {
+              if (!norm.subject) norm.subject = hwMeta.subject || "";
+              if (!norm.topic) norm.topic = hwMeta.title || "";
+            }
+            var dedupKey = norm.homework_id + "::" + String(norm.student_id || norm.login_id).trim().toLowerCase();
+            if (!mergedMap[dedupKey]) {
+              mergedMap[dedupKey] = true;
+              mergedList.push(norm);
+            }
+          }
+
+          // Pending local items win if newer or unsynced, remote items fill the rest
+          pendingQueue.forEach(function(p) { addSubmission(p, false); });
+          res.forEach(function(r) { addSubmission(r, true); });
+
+          mergedList.sort(function(a, b) {
+            return (new Date(b.completed_at || 0)).getTime() - (new Date(a.completed_at || 0)).getTime();
+          });
+
+          saveAllSubmissionsList(schoolId, mergedList);
+          return mergedList;
         }
       } catch(err) {
         console.log("Supabase submissions sync note:", err.message || err);
@@ -5724,29 +5931,94 @@
     }
 
     function getAllSubmissionsList(schoolId) {
-      schoolId = schoolId || getActiveSchoolId();
+      schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
       var stored = localStorage.getItem("taa_kids_submissions_" + schoolId);
       if (stored) {
         try {
-          return JSON.parse(stored);
+          var parsed = JSON.parse(stored);
+          return Array.isArray(parsed) ? parsed : [];
         } catch(e) {}
       }
       return [];
     }
 
     function saveAllSubmissionsList(schoolId, subList) {
-      schoolId = schoolId || getActiveSchoolId();
+      schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
       localStorage.setItem("taa_kids_submissions_" + schoolId, JSON.stringify(subList));
+    }
+
+    function isSubmissionPendingRemote(sub, schoolId) {
+      if (!sub) return false;
+      if (sub.synced_to_remote === false) return true;
+      var q = getPendingHomeworkSubmissionsQueue(schoolId);
+      var sid = String(sub.student_id || sub.login_id || "").trim().toLowerCase();
+      var hid = String(sub.homework_id || "").trim();
+      return q.some(function(p) {
+        return String(p.homework_id || "").trim() === hid && String(p.student_id || p.login_id || "").trim().toLowerCase() === sid;
+      });
+    }
+
+    function doesSubmissionMatchStudentId(sub, studentId) {
+      if (!sub || !studentId) return false;
+      var target = String(studentId).trim().toLowerCase();
+      if (!target) return false;
+      return String(sub.student_id || "").trim().toLowerCase() === target ||
+             String(sub.login_id || "").trim().toLowerCase() === target ||
+             String(sub.admission_no || "").trim().toLowerCase() === target;
+    }
+
+    function doesSubmissionMatchHomework(sub, hwObj, knownHwIds) {
+      if (!sub || !hwObj) return false;
+      var hwIdStr = String(hwObj.id || "").trim();
+      var subHwId = String(sub.homework_id || "").trim();
+      if (hwIdStr && subHwId === hwIdStr) return true;
+      // Fallback matching by class + subject + topic ONLY if subHwId is missing or does not belong to another known homework
+      if (subHwId && knownHwIds && knownHwIds[subHwId]) return false;
+      var hwCls = normalizeStudentClass(hwObj.class_name || hwObj.student_class || hwObj.class, "");
+      var subCls = normalizeStudentClass(sub.student_class || sub.class_name || sub.class, "");
+      if (!hwCls || !subCls || hwCls !== subCls) return false;
+      var hwSubj = String(hwObj.subject || "").trim().toLowerCase();
+      var subSubj = String(sub.subject || "").trim().toLowerCase();
+      var hwTopic = String(hwObj.title || hwObj.topic || "").trim().toLowerCase();
+      var subTopic = String(sub.topic || "").trim().toLowerCase();
+      return !!(hwSubj && subSubj && hwSubj === subSubj && hwTopic && subTopic && hwTopic === subTopic);
+    }
+
+    function getHomeworkSubmissions(homeworkOrId, schoolId) {
+      schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
+      var subs = getAllSubmissionsList(schoolId);
+      var allHws = getAllHomeworkList(schoolId);
+      var knownIds = {};
+      allHws.forEach(function(h) { if (h && h.id) knownIds[String(h.id).trim()] = true; });
+      var hwObj = (homeworkOrId && typeof homeworkOrId === "object")
+        ? homeworkOrId
+        : (allHws.find(function(h) { return String(h.id) === String(homeworkOrId); }) || { id: String(homeworkOrId || "") });
+
+      var seenStu = {};
+      var matched = [];
+      for (var i = 0; i < subs.length; i++) {
+        var s = subs[i];
+        if (!doesSubmissionMatchHomework(s, hwObj, knownIds)) continue;
+        var sk = String(s.student_id || s.login_id || s.id || "").trim().toLowerCase();
+        if (sk && seenStu[sk]) continue;
+        if (sk) seenStu[sk] = true;
+        matched.push(s);
+      }
+      return matched;
     }
 
     function isHomeworkCompletedByStudent(studentId, homeworkId, schoolId) {
       if (!homeworkId || !studentId) return false;
       schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
       var subs = getAllSubmissionsList(schoolId);
-      var sid = String(studentId).trim();
+      var sid = String(studentId).trim().toLowerCase();
       var hid = String(homeworkId).trim();
       return subs.some(function(s) {
-        return String(s.student_id).trim() === sid && String(s.homework_id).trim() === hid && s.status === "completed";
+        if (!s || String(s.homework_id || "").trim() !== hid) return false;
+        var matchesStu = String(s.student_id || "").trim().toLowerCase() === sid ||
+          String(s.login_id || "").trim().toLowerCase() === sid ||
+          String(s.admission_no || "").trim().toLowerCase() === sid;
+        return matchesStu && (s.status || "completed") === "completed";
       });
     }
 
@@ -5754,20 +6026,18 @@
       if (!homeworkId || !studentId) return null;
       schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
       var subs = getAllSubmissionsList(schoolId);
-      var sid = String(studentId).trim();
+      var sid = String(studentId).trim().toLowerCase();
       var hid = String(homeworkId).trim();
       return subs.find(function(s) {
-        return String(s.student_id).trim() === sid && String(s.homework_id).trim() === hid;
+        if (!s || String(s.homework_id || "").trim() !== hid) return false;
+        return String(s.student_id || "").trim().toLowerCase() === sid ||
+          String(s.login_id || "").trim().toLowerCase() === sid ||
+          String(s.admission_no || "").trim().toLowerCase() === sid;
       }) || null;
     }
 
-    function getHomeworkSubmissions(homeworkId, schoolId) {
-      var subs = getAllSubmissionsList(schoolId);
-      return subs.filter(function(s) { return s.homework_id === homeworkId; });
-    }
-
     function getStudentsForClass(className, schoolId) {
-      schoolId = schoolId || getActiveSchoolId();
+      schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
       var targetClass = normalizeStudentClass(className, "");
       if (!targetClass) return [];
       var list = getLocalCachedSchoolStudents(schoolId);
@@ -5776,13 +6046,90 @@
       });
     }
 
+    function getHomeworkCompletionSummary(hw, schoolId) {
+      schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
+      var hwClass = hw ? (hw.class_name || hw.student_class || hw.class || "Nursery") : "Nursery";
+      var students = getStudentsForClass(hwClass, schoolId);
+      var subs = hw ? getHomeworkSubmissions(hw, schoolId) : [];
+
+      var subByStuKey = {};
+      subs.forEach(function(sub) {
+        [sub.student_id, sub.login_id, sub.admission_no].forEach(function(k) {
+          var normK = String(k || "").trim().toLowerCase();
+          if (normK && !subByStuKey[normK]) subByStuKey[normK] = sub;
+        });
+      });
+
+      var completedStudents = [];
+      var pendingStudents = [];
+      var accountedSubIds = {};
+
+      students.forEach(function(st) {
+        var keys = [st.student_id, st.login_id, st.admission_no, st.db_id];
+        var foundSub = null;
+        for (var ki = 0; ki < keys.length; ki++) {
+          var k = String(keys[ki] || "").trim().toLowerCase();
+          if (k && subByStuKey[k]) {
+            foundSub = subByStuKey[k];
+            break;
+          }
+        }
+        if (foundSub) {
+          accountedSubIds[String(foundSub.id || foundSub.student_id || "")] = true;
+          completedStudents.push({
+            student_id: st.student_id || st.login_id,
+            admission_no: st.admission_no || st.login_id || st.student_id,
+            student_name: st.student_name || foundSub.student_name || "Student",
+            points_earned: Number(foundSub.points_earned != null ? foundSub.points_earned : (foundSub.total_score || 30)),
+            total_score: Number(foundSub.total_score != null ? foundSub.total_score : (foundSub.points_earned || 30)),
+            completed_at: foundSub.completed_at,
+            time_done: timeAgo(foundSub.completed_at),
+            photo_url: foundSub.photo_url || null,
+            notes: foundSub.notes || "",
+            synced_to_remote: !isSubmissionPendingRemote(foundSub, schoolId)
+          });
+        } else {
+          pendingStudents.push({
+            student_id: st.student_id || st.login_id,
+            admission_no: st.admission_no || st.login_id || st.student_id,
+            student_name: st.student_name || "Student"
+          });
+        }
+      });
+
+      // Include any submitted students whose roster entry isn't cached locally yet
+      subs.forEach(function(sub) {
+        var accKey = String(sub.id || sub.student_id || "");
+        if (accountedSubIds[accKey]) return;
+        completedStudents.push({
+          student_id: sub.student_id || sub.login_id,
+          admission_no: sub.login_id || sub.student_id,
+          student_name: sub.student_name || "Student",
+          points_earned: Number(sub.points_earned != null ? sub.points_earned : (sub.total_score || 30)),
+          total_score: Number(sub.total_score != null ? sub.total_score : (sub.points_earned || 30)),
+          completed_at: sub.completed_at,
+          time_done: timeAgo(sub.completed_at),
+          photo_url: sub.photo_url || null,
+          notes: sub.notes || "",
+          synced_to_remote: !isSubmissionPendingRemote(sub, schoolId)
+        });
+      });
+
+      return {
+        completedStudents: completedStudents,
+        pendingStudents: pendingStudents,
+        doneCount: completedStudents.length,
+        totalCount: completedStudents.length + pendingStudents.length
+      };
+    }
+
     function getRosterForClass(className, schoolId) {
-      schoolId = schoolId || getActiveSchoolId();
+      schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
       var hw = getTodayActiveHomework(className, schoolId);
       var students = getStudentsForClass(className, schoolId);
 
       return students.map(function(s) {
-        var sub = hw ? (getStudentHomeworkSubmission(s.student_id, hw.id, schoolId) || (s.db_id ? getStudentHomeworkSubmission(s.db_id, hw.id, schoolId) : null)) : null;
+        var sub = hw ? (getStudentHomeworkSubmission(s.student_id, hw.id, schoolId) || (s.login_id ? getStudentHomeworkSubmission(s.login_id, hw.id, schoolId) : null) || (s.db_id ? getStudentHomeworkSubmission(s.db_id, hw.id, schoolId) : null)) : null;
         var completed = !!sub;
         return {
           student_id: s.student_id,
@@ -7260,17 +7607,22 @@
       var hw = getAllHomeworkList(schoolId).find(function(h) { return h.id === hwId; });
       if (!hw) return;
 
-      var subList = getAllSubmissionsList(schoolId);
-      // Remove any prior submission for this student and homework
-      subList = subList.filter(function(s) { return !(s.homework_id === hwId && s.student_id === stuId); });
+      var stuObjForSub = getStudentsForClass(hw.class_name, schoolId).find(function(st) {
+        return String(st.student_id || st.login_id) === String(stuId);
+      });
+      var canonicalStuId = String((stuObjForSub && (stuObjForSub.login_id || stuObjForSub.student_id)) || stuId).trim();
 
       var subRecord = {
-        id: "SUB-" + Date.now(),
-        school_id: schoolId,
-        homework_id: hwId,
-        student_id: stuId,
+        id: "SUB-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+        school_id: resolveHomeworkSchoolId(schoolId),
+        homework_id: String(hwId).trim(),
+        student_id: canonicalStuId,
+        login_id: canonicalStuId,
         student_name: stuName,
         class_name: hw.class_name,
+        student_class: hw.class_name,
+        subject: hw.subject || "General",
+        topic: hw.title || "Homework",
         status: "completed",
         submission_type: photoData ? "photo" : "tap",
         photo_url: photoData,
@@ -7282,18 +7634,7 @@
         completed_at: new Date().toISOString()
       };
 
-      subList.unshift(subRecord);
-      saveAllSubmissionsList(schoolId, subList);
-
-      // Async sync with Supabase
-      try {
-        await supabaseRest("/kids_homework_submissions", {
-          method: "POST",
-          body: subRecord
-        });
-      } catch(e) {
-        console.log("Supabase submission sync fallback:", e.message || e);
-      }
+      await submitHomeworkCompletionRecord(subRecord, schoolId);
 
       var modal = document.getElementById("parent-complete-modal");
       if (modal) modal.remove();
@@ -7630,6 +7971,25 @@
       openTeacherPanel();
     }
 
+    async function refreshTeacherSubmissionsProgress(showNotice) {
+      var sid = getActiveSchoolId();
+      var btn = document.getElementById("btn-refresh-teacher-progress");
+      if (btn) btn.innerHTML = "⏳ Syncing...";
+      try {
+        await Promise.all([
+          syncSchoolStudentsFromSupabase(sid),
+          syncHomeworkFromSupabase(sid),
+          syncSubmissionsFromSupabase(sid)
+        ]);
+        if (showNotice) {
+          showToast("Student completion progress refreshed! 🔄", "success");
+        }
+      } catch(e) {}
+      if (appState.section === "teacher" && appSession.type === "teacher") {
+        renderTeacherPanelView();
+      }
+    }
+
     function openTeacherPanel() {
       appState.section = "teacher";
       document.getElementById("btn-home-nav").style.display = "flex";
@@ -7637,32 +7997,24 @@
       document.getElementById("filter-pills-bar").style.display = "none";
       renderHeaderStatus();
       renderTeacherPanelView();
-      var sid = getActiveSchoolId();
-      Promise.all([
-        syncSchoolStudentsFromSupabase(sid),
-        syncSubmissionsFromSupabase(sid)
-      ]).then(function() {
-        if (appState.section === "teacher" && appSession.type === "teacher") {
-          renderTeacherPanelView();
-        }
-      }).catch(function(){});
+      if (typeof refreshTeacherSubmissionsProgress === "function") {
+        refreshTeacherSubmissionsProgress(false);
+      } else {
+        var sid = getActiveSchoolId();
+        Promise.all([
+          syncSchoolStudentsFromSupabase(sid),
+          syncSubmissionsFromSupabase(sid)
+        ]).then(function() {
+          if (appState.section === "teacher" && appSession.type === "teacher") renderTeacherPanelView();
+        }).catch(function(){});
+      }
     }
 
     function switchTeacherDashboardTab(tab) {
       appSession.teacherTab = tab;
       playTone("pop");
       renderTeacherPanelView();
-      if (tab === "report" || tab === "ranking") {
-        var sid = getActiveSchoolId();
-        Promise.all([
-          syncSchoolStudentsFromSupabase(sid),
-          syncSubmissionsFromSupabase(sid)
-        ]).then(function() {
-          if (appSession.type === "teacher" && appSession.teacherTab === tab) {
-            renderTeacherPanelView();
-          }
-        }).catch(function(){});
-      }
+      if (typeof refreshTeacherSubmissionsProgress === "function") refreshTeacherSubmissionsProgress(false);
     }
 
     function switchTeacherClass(cls) {
@@ -7674,17 +8026,7 @@
       appSession.teacherClass = cls;
       playTone("pop");
       renderTeacherPanelView();
-      if (appSession.teacherTab === "report" || appSession.teacherTab === "ranking") {
-        var sid = getActiveSchoolId();
-        Promise.all([
-          syncSchoolStudentsFromSupabase(sid),
-          syncSubmissionsFromSupabase(sid)
-        ]).then(function() {
-          if (appState.section === "teacher" && appSession.type === "teacher" && appSession.teacherClass === cls) {
-            renderTeacherPanelView();
-          }
-        }).catch(function(){});
-      }
+      if (typeof refreshTeacherSubmissionsProgress === "function") refreshTeacherSubmissionsProgress(false);
     }
 
     function renderTeacherPanelView() {
@@ -8189,14 +8531,21 @@
       html += '    Publish Homework to ' + cls + ' Class 🚀';
       html += '  </button>';
 
-      // All currently active homework items for this class
+      // All currently active homework items for this class with Completed vs Pending student breakdown
       if (activeHwList.length > 0) {
         html += '<div style="margin-top: 16px;">';
-        html += '  <div style="font-size: 11px; font-weight: 900; color: #E65100; text-transform: uppercase; margin-bottom: 6px;">Currently Active Homeworks for ' + escapeHtml(cls) + ' (' + activeHwList.length + '):</div>';
+        html += '  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom: 8px;">';
+        html += '    <div style="font-size: 11px; font-weight: 900; color: #E65100; text-transform: uppercase;">Currently Active Homeworks for ' + escapeHtml(cls) + ' (' + activeHwList.length + '):</div>';
+        html += '    <button id="btn-refresh-teacher-progress" type="button" onclick="safeAction(function(){ refreshTeacherSubmissionsProgress(true); })" style="background:#EDE7F6; color:#4527A0; border:1.5px solid #D1C4E9; border-radius:8px; padding:4px 10px; font-size:11px; font-weight:900; cursor:pointer;">🔄 Refresh Progress</button>';
+        html += '  </div>';
         activeHwList.forEach(function(itemHw) {
-          html += '  <div style="margin-bottom: 10px; padding: 12px; background: #FFF8E1; border: 1.5px solid #FFE082; border-radius: 14px;">';
-          html += '    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">';
-          html += '      <span class="hw-subject-badge">' + escapeHtml(itemHw.subject || "General") + '</span>';
+          var summary = getHomeworkCompletionSummary(itemHw, schoolId);
+          html += '  <div class="teacher-hw-progress-card" data-hw-id="' + escapeHtml(String(itemHw.id || "")) + '" style="margin-bottom: 12px; padding: 12px; background: #FFF8E1; border: 1.5px solid #FFE082; border-radius: 14px;">';
+          html += '    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">';
+          html += '      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">';
+          html += '        <span class="hw-subject-badge">' + escapeHtml(itemHw.subject || "General") + '</span>';
+          html += '        <span style="background:#E8F5E9; color:#1B5E20; border:1px solid #A5D6A7; border-radius:999px; padding:2px 9px; font-size:11px; font-weight:900;">✅ Completed: ' + summary.doneCount + ' / ' + summary.totalCount + ' Students</span>';
+          html += '      </div>';
           html += '      <button onclick="safeAction(function(){ deleteTeacherHomework(\'' + itemHw.id + '\'); })" style="background:#FFEBEE; color:#C62828; border:1px solid #EF9A9A; border-radius:8px; padding:3px 8px; font-size:11px; font-weight:800; cursor:pointer;">Delete 🗑️</button>';
           html += '    </div>';
           html += '    <div style="font-size: 14px; font-weight: 900; color: #BF360C; margin-top: 4px;">' + escapeHtml(itemHw.title) + '</div>';
@@ -8209,6 +8558,33 @@
             html += '    <div class="hw-granular-badge" style="display:inline-block; margin-top:5px; background:#FFF3E0; color:#E65100; border:1px solid #FFE082; padding:2px 8px; border-radius:8px; font-size:11px; font-weight:800;">🎯 ' + escapeHtml(currGran.label) + '</div>';
           }
           html += '    <div style="font-size: 11px; color: #6D4C41; font-weight: 700; margin-top: 4px;">Subject: ' + escapeHtml(itemHw.subject || "General") + ' • Due: ' + escapeHtml(itemHw.due_date || "Tomorrow") + '</div>';
+
+          // Completed vs Pending Students inline & expandable chips
+          html += '    <details open style="margin-top:8px; background:#FFFFFF; border:1px solid #FFE0B2; border-radius:10px; padding:8px 10px;">';
+          html += '      <summary style="cursor:pointer; font-size:11.5px; font-weight:900; color:#37474F;">👥 Completed (' + summary.doneCount + ') vs Pending (' + summary.pendingStudents.length + ') Students</summary>';
+          html += '      <div style="margin-top:8px;">';
+          html += '        <div style="font-size:11px; font-weight:900; color:#2E7D32; margin-bottom:4px;">✅ Completed Students (' + summary.doneCount + '):</div>';
+          if (summary.completedStudents.length > 0) {
+            html += '        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">';
+            summary.completedStudents.forEach(function(cs) {
+              html += '          <span style="background:#E8F5E9; color:#1B5E20; border:1px solid #A5D6A7; border-radius:8px; padding:3px 8px; font-size:11px; font-weight:800;">✅ ' + escapeHtml(cs.student_name) + ' • +' + cs.points_earned + ' Pts • ' + escapeHtml(cs.time_done || "just now") + '</span>';
+            });
+            html += '        </div>';
+          } else {
+            html += '        <div style="font-size:11px; color:#78909C; font-weight:700; margin-bottom:8px;">No completions synced yet.</div>';
+          }
+          html += '        <div style="font-size:11px; font-weight:900; color:#E65100; margin-bottom:4px;">⏳ Pending Students (' + summary.pendingStudents.length + '):</div>';
+          if (summary.pendingStudents.length > 0) {
+            html += '        <div style="display:flex; flex-wrap:wrap; gap:6px;">';
+            summary.pendingStudents.forEach(function(ps) {
+              html += '          <span style="background:#FFF3E0; color:#BF360C; border:1px solid #FFCC80; border-radius:8px; padding:3px 8px; font-size:11px; font-weight:700;">⏳ ' + escapeHtml(ps.student_name) + (ps.admission_no ? (" (" + escapeHtml(ps.admission_no) + ")") : "") + '</span>';
+            });
+            html += '        </div>';
+          } else {
+            html += '        <div style="font-size:11px; color:#2E7D32; font-weight:800;">🎉 All enrolled students completed this homework!</div>';
+          }
+          html += '      </div>';
+          html += '    </details>';
           html += '  </div>';
         });
         html += '</div>';
@@ -8372,9 +8748,12 @@
       var html = '';
 
       html += '<div class="teacher-card">';
-      html += '  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">';
+      html += '  <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">';
       html += '    <h3 style="font-size: 16px; font-weight: 900; color: #2E7D32; margin: 0;">📊 ' + cls + ' Completion Report</h3>';
-      html += '    <span style="font-size: 13px; font-weight: 900; color: #1565C0;">' + doneCount + ' / ' + roster.length + ' Completed (' + percent + '%)</span>';
+      html += '    <div style="display:flex; align-items:center; gap:8px;">';
+      html += '      <span style="font-size: 13px; font-weight: 900; color: #1565C0;">' + doneCount + ' / ' + roster.length + ' Completed (' + percent + '%)</span>';
+      html += '      <button type="button" onclick="safeAction(function(){ refreshTeacherSubmissionsProgress(true); })" style="background:#EDE7F6; color:#4527A0; border:1px solid #D1C4E9; border-radius:8px; padding:3px 9px; font-size:11px; font-weight:900; cursor:pointer;">🔄 Refresh Progress</button>';
+      html += '    </div>';
       html += '  </div>';
 
       // Live progress bar
@@ -10057,41 +10436,41 @@
         return;
       }
 
-      // Automatically mark homework as completed in submissions list
+      // Automatically mark homework as completed in submissions list & flush to Supabase with retry queue
       if (student && activeId) {
-        var stuId = String(student.login_id || student.student_id || student.id || "STU-1");
+        var subSchoolId = resolveHomeworkSchoolId(student.udise_code || student.school_id || schoolId);
+        var stuId = String(student.login_id || student.student_id || student.id || "STU-1").trim();
         var stuName = student.student_name || "Student";
-        var hwItem = getAllHomeworkList(schoolId).find(function(h) { return h.id === activeId; }) || quizHw || {};
-        var subList = getAllSubmissionsList(schoolId);
-        subList = subList.filter(function(s) { return !(String(s.homework_id) === String(activeId) && String(s.student_id) === stuId); });
+        var hwItem = getAllHomeworkList(subSchoolId).find(function(h) { return String(h.id) === String(activeId); }) || quizHw || {};
+        var hsSnap = appSession.homeworkSession;
+        var earnedQuizPts = (hsSnap && typeof hsSnap.totalScore === "number" && hsSnap.totalScore > 0) ? hsSnap.totalScore : 0;
+        var totalEarnedForSub = Number((20 + earnedQuizPts).toFixed(1));
         var subRecord = {
-          id: "SUB-" + Date.now(),
-          school_id: schoolId,
-          homework_id: activeId,
+          id: "SUB-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+          school_id: subSchoolId,
+          homework_id: String(activeId).trim(),
           student_id: stuId,
+          login_id: stuId,
           student_name: stuName,
           class_name: hwItem.class_name || student.student_class || "Nursery",
+          student_class: hwItem.class_name || student.student_class || "Nursery",
+          subject: hwItem.subject || "General",
+          topic: hwItem.title || title || "Homework",
           status: "completed",
           submission_type: "quiz",
           photo_url: null,
           notes: "Completed interactive game/quiz",
-          points_earned: 30.0,
-          zero_mistake_bonus: 5.0,
-          total_score: 35.0,
-          wrong_taps: 0,
+          points_earned: totalEarnedForSub,
+          zero_mistake_bonus: (hsSnap && hsSnap.totalWrongTapsAllQs === 0) ? 5.0 : 0.0,
+          total_score: totalEarnedForSub,
+          wrong_taps: (hsSnap && hsSnap.totalWrongTapsAllQs) || 0,
           completed_at: new Date().toISOString()
         };
-        subList.unshift(subRecord);
-        saveAllSubmissionsList(schoolId, subList);
-        try {
-          supabaseRest("/kids_homework_submissions", {
-            method: "POST",
-            body: subRecord
-          }).catch(function() {});
-        } catch(e) {}
+        enqueueHomeworkSubmissionLocally(subRecord, subSchoolId);
+        var syncPromise = flushPendingHomeworkSubmissions(subSchoolId).then(function() { if (appState.section === "home") renderHome(); }).catch(function(){});
       }
 
-      // Award completion bonus points (+20 pts)
+      // Award completion bonus points (+20 pts) immediately without blocking on slow network POST
       await awardStudentReward({
         type: "quiz",
         homeworkId: activeId,
@@ -10105,6 +10484,7 @@
 
       showToast("Homework Completed! 🌟 +30 Points", "success");
       speak("Great job! You finished your homework game.", "en-IN");
+      if (typeof syncPromise !== "undefined" && syncPromise) { try { await syncPromise; } catch(e) {} }
       setTimeout(function() {
         if (appSession.type === "parent" || appSession.role === "student") {
           enterParentMode(appSession.parentClass || "Nursery");
@@ -36122,10 +36502,14 @@ function setNurseryNumSubTab(st) {
             }
 
             if (studentSubmission) {
+              var isPendingSync = isSubmissionPendingRemote(studentSubmission, schoolId);
               html += '  <div style="background:#E8F5E9; border:2px solid #81C784; border-radius:14px; padding:12px 14px; margin:10px 0; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">';
-              html += '    <div style="font-size:13px; font-weight:900; color:#1B5E20; display:flex; align-items:center; gap:6px;">';
+              html += '    <div style="font-size:13px; font-weight:900; color:#1B5E20; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">';
               html += '      <span>✅ Homework Submitted & Sent to Teacher!</span>';
               html += '      <span style="font-size:11px; background:#C8E6C9; color:#2E7D32; padding:2px 8px; border-radius:8px; font-weight:800;">+30 Pts Earned</span>';
+              html += isPendingSync
+                ? '      <span style="font-size:11px; background:#FFF3E0; color:#E65100; border:1px solid #FFCC80; padding:2px 8px; border-radius:8px; font-weight:800;">⏳ Syncing...</span>'
+                : '      <span style="font-size:11px; background:#E3F2FD; color:#1565C0; border:1px solid #90CAF9; padding:2px 8px; border-radius:8px; font-weight:800;">☁️ Synced to Teacher</span>';
               html += '    </div>';
               html += '    <button class="btn-play-hw btn-practice-again" onclick="safeAction(function(){ startAssignedHomework(\'' + hw.id + '\', true); })" style="background:#2E7D32; color:#FFF; border:none; padding:8px 14px; border-radius:10px; font-size:12px; font-weight:900; cursor:pointer; display:flex; align-items:center; gap:6px;">🎮 Practice Again (No Extra Points)</button>';
               html += '  </div>';
@@ -42124,6 +42508,19 @@ function setNurseryNumSubTab(st) {
       });
       syncClassTeachersFromSupabase();
       syncSubmissionsFromSupabase();
+
+      try {
+        window.addEventListener("online", function() {
+          flushPendingHomeworkSubmissions().then(function(r) {
+            if (r && r.flushed > 0 && appState.section === "home") renderHome();
+          }).catch(function(){});
+        });
+        window.addEventListener("focus", function() {
+          flushPendingHomeworkSubmissions().then(function(r) {
+            if (r && r.flushed > 0 && appState.section === "home") renderHome();
+          }).catch(function(){});
+        });
+      } catch(e) {}
     });
   </script>
 </body>
