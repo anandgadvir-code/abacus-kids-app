@@ -3835,6 +3835,215 @@
       return normalized;
     }
 
+    var ERP_GR_SUPABASE_CONFIG = {
+      url: "https://xcryclsgalfhrooqovcn.supabase.co",
+      anonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhjcnljbHNnYWxmaHJvb3FvdmNuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQzMTM1NDUsImV4cCI6MjEwOTg4OTU0NX0.sAfZhjSEf_kp_e6Xs0YKmEx1dz3ePv7gxFjKAaU6gJs"
+    };
+
+    function getErpQueryClientForSchool(udiseOrSchoolId) {
+      var scope = resolveUdiseAndSchool(udiseOrSchoolId);
+      var normSchool = scope.schoolId || resolveHomeworkSchoolId(getActiveSchoolId());
+      if (normSchool === "gr_academy" || scope.udiseCode === "08150803535") {
+        return {
+          normSchool: "gr_academy",
+          url: ERP_GR_SUPABASE_CONFIG.url,
+          anonKey: ERP_GR_SUPABASE_CONFIG.anonKey,
+          schoolIds: []
+        };
+      }
+      return {
+        normSchool: "the-abacus-academy",
+        url: SUPABASE_CONFIG.url,
+        anonKey: SUPABASE_CONFIG.anonKey,
+        schoolIds: ["the-abacus-academy", "abacus", "TAA", "taa"]
+      };
+    }
+
+    function erpRestRequest(erpClient, endpoint) {
+      return fetch(erpClient.url + "/rest/v1" + endpoint, {
+        headers: {
+          "apikey": erpClient.anonKey,
+          "Authorization": "Bearer " + erpClient.anonKey,
+          "Content-Type": "application/json"
+        }
+      }).then(function(res) {
+        if (!res.ok) {
+          throw new Error("ERP HTTP " + res.status);
+        }
+        return res.json();
+      });
+    }
+
+    function resolveErpClassName(erpRow, classesByIdMap) {
+      if (!erpRow) return "";
+      var embeddedClass = (erpRow.classes && erpRow.classes.class_name) ? String(erpRow.classes.class_name).trim() : "";
+      var mappedClass = (classesByIdMap && erpRow.class_id && classesByIdMap[String(erpRow.class_id).trim()])
+        ? String(classesByIdMap[String(erpRow.class_id).trim()]).trim()
+        : "";
+      var grClassMap = {
+        "grca-class-nursery": "Nursery",
+        "grca-class-lkg": "LKG",
+        "grca-class-ukg": "UKG"
+      };
+      var cid = String(erpRow.class_id || "").trim();
+      var rawClass = embeddedClass || mappedClass || grClassMap[cid] || cid;
+      if (!rawClass) return "";
+      var normPrePrimary = normalizeStudentClass(rawClass, "");
+      if (normPrePrimary === "Nursery" || normPrePrimary === "LKG" || normPrePrimary === "UKG") {
+        return normPrePrimary;
+      }
+      return rawClass;
+    }
+
+    async function fetchErpClassesMap(erpClient) {
+      var map = {};
+      try {
+        var ep = "/classes?select=id,class_name,school_id";
+        if (erpClient.schoolIds && erpClient.schoolIds.length > 0) {
+          ep += "&or=(" + erpClient.schoolIds.map(function(s) { return "school_id.eq." + encodeURIComponent(s); }).join(",") + ")";
+        }
+        var rows = await erpRestRequest(erpClient, ep);
+        if (Array.isArray(rows)) {
+          rows.forEach(function(c) {
+            if (c && c.id && c.class_name) {
+              map[String(c.id).trim()] = String(c.class_name).trim();
+            }
+          });
+        }
+      } catch(e) {}
+      return map;
+    }
+
+    async function fetchErpLiveStudentRecord(udiseOrSchoolId, candidateIds) {
+      var erpClient = getErpQueryClientForSchool(udiseOrSchoolId);
+      var cleanCandidates = [];
+      (candidateIds || []).forEach(function(v) {
+        var s = String(v || "").trim();
+        if (s && cleanCandidates.indexOf(s) === -1) cleanCandidates.push(s);
+      });
+      if (cleanCandidates.length === 0) return null;
+
+      var orFilters = [];
+      cleanCandidates.forEach(function(val) {
+        orFilters.push("admission_no.ilike." + encodeURIComponent(val));
+        orFilters.push("mobile.eq." + encodeURIComponent(val));
+        var digits = val.replace(/\D/g, "");
+        if (digits.length === 10) {
+          orFilters.push("mobile.eq." + encodeURIComponent("91" + digits));
+          orFilters.push("mobile.eq." + encodeURIComponent("+91" + digits));
+        } else if (digits.length === 12 && digits.indexOf("91") === 0) {
+          orFilters.push("mobile.eq." + encodeURIComponent(digits.slice(2)));
+        }
+      });
+
+      var schoolFilter = "";
+      if (erpClient.schoolIds && erpClient.schoolIds.length > 0) {
+        schoolFilter = "&or=(" + erpClient.schoolIds.map(function(s) { return "school_id.eq." + encodeURIComponent(s); }).join(",") + ")";
+      }
+
+      var rows = null;
+      var classesMap = null;
+      try {
+        var epWithJoin = "/students?select=id,admission_no,mobile,student_name,class_id,school_id,status,classes(class_name)" +
+          schoolFilter + "&or=(" + orFilters.join(",") + ")&limit=10";
+        rows = await erpRestRequest(erpClient, epWithJoin);
+      } catch(joinErr) {
+        try {
+          var epPlain = "/students?select=id,admission_no,mobile,student_name,class_id,school_id,status" +
+            schoolFilter + "&or=(" + orFilters.join(",") + ")&limit=10";
+          var pair = await Promise.all([
+            erpRestRequest(erpClient, epPlain),
+            fetchErpClassesMap(erpClient)
+          ]);
+          rows = pair[0];
+          classesMap = pair[1];
+        } catch(e2) {
+          console.log("ERP live student query note:", e2.message || e2);
+          return null;
+        }
+      }
+
+      if (!Array.isArray(rows) || rows.length === 0) return null;
+      var activeRow = rows.find(function(r) {
+        return !r.status || String(r.status).trim().toLowerCase() === "active";
+      }) || rows[0];
+      if (!activeRow) return null;
+
+      if (!classesMap && (!activeRow.classes || !activeRow.classes.class_name) && activeRow.class_id) {
+        classesMap = await fetchErpClassesMap(erpClient);
+      }
+      var resolvedClass = resolveErpClassName(activeRow, classesMap);
+      if (!resolvedClass) return null;
+
+      return {
+        student_class: resolvedClass,
+        student_name: activeRow.student_name ? String(activeRow.student_name).trim() : "",
+        class_id: activeRow.class_id ? String(activeRow.class_id).trim() : "",
+        admission_no: activeRow.admission_no ? String(activeRow.admission_no).trim() : "",
+        mobile: activeRow.mobile ? String(activeRow.mobile).trim() : ""
+      };
+    }
+
+    async function fetchErpStudentsClassMap(udiseOrSchoolId) {
+      var erpClient = getErpQueryClientForSchool(udiseOrSchoolId);
+      var schoolFilter = "";
+      if (erpClient.schoolIds && erpClient.schoolIds.length > 0) {
+        schoolFilter = "&or=(" + erpClient.schoolIds.map(function(s) { return "school_id.eq." + encodeURIComponent(s); }).join(",") + ")";
+      }
+
+      var rows = null;
+      var classesMap = null;
+      try {
+        rows = await erpRestRequest(
+          erpClient,
+          "/students?select=id,admission_no,mobile,student_name,class_id,school_id,status,classes(class_name)" + schoolFilter
+        );
+      } catch(joinErr) {
+        try {
+          var pair = await Promise.all([
+            erpRestRequest(erpClient, "/students?select=id,admission_no,mobile,student_name,class_id,school_id,status" + schoolFilter),
+            fetchErpClassesMap(erpClient)
+          ]);
+          rows = pair[0];
+          classesMap = pair[1];
+        } catch(e2) {
+          console.log("ERP roster map sync note:", e2.message || e2);
+          return null;
+        }
+      }
+
+      if (!Array.isArray(rows)) return null;
+      var needsClassLookup = !classesMap && rows.some(function(r) {
+        return r && r.class_id && (!r.classes || !r.classes.class_name);
+      });
+      if (needsClassLookup) {
+        classesMap = await fetchErpClassesMap(erpClient);
+      }
+
+      var byAdmissionNo = {};
+      var byMobile = {};
+      rows.forEach(function(r) {
+        if (!r || (r.status && String(r.status).trim().toLowerCase() !== "active")) return;
+        var resolvedClass = resolveErpClassName(r, classesMap);
+        if (!resolvedClass) return;
+        var entry = {
+          student_class: resolvedClass,
+          student_name: r.student_name ? String(r.student_name).trim() : "",
+          class_id: r.class_id ? String(r.class_id).trim() : "",
+          admission_no: r.admission_no ? String(r.admission_no).trim() : ""
+        };
+        if (entry.admission_no) {
+          byAdmissionNo[entry.admission_no.toLowerCase()] = entry;
+        }
+        var mobDigits = String(r.mobile || "").replace(/\D/g, "");
+        if (mobDigits.length >= 10) {
+          byMobile[mobDigits.slice(-10)] = entry;
+        }
+      });
+
+      return { byAdmissionNo: byAdmissionNo, byMobile: byMobile };
+    }
+
     function doesStudentMatchSchool(acc, cleanUdise, normSchool) {
       if (!acc) return false;
       if (!cleanUdise && !normSchool) return true;
@@ -3842,7 +4051,7 @@
       var accSchool = acc.school_id ? resolveHomeworkSchoolId(acc.school_id) : "";
       if (cleanUdise && accUdise === cleanUdise) return true;
       if (normSchool && accSchool === normSchool) return true;
-      if (cleanUdise === "08150803534" && (acc.school_id === "the-abacus-academy" || acc.school_id === "abacus" || !accUdise)) return true;
+      if (cleanUdise === "08150803534" && (acc.school_id === "the-abacus-academy" || acc.school_id === "abacus" || (!accUdise && (!accSchool || accSchool === "the-abacus-academy")))) return true;
       if (cleanUdise === "08150803535" && (acc.school_id === "gr-children-academy" || acc.school_id === "gr_academy")) return true;
       return false;
     }
@@ -3874,39 +4083,62 @@
             query += "&school_id=eq." + encodeURIComponent(normSchool);
           }
 
+          var matchedRaw = null;
           var res = await supabaseRest(query);
           if (Array.isArray(res) && res.length > 0) {
-            var acc = normalizeFetchedStudentRecord(res[0], cleanUdise);
-            updateLocalStudentAccount(acc.login_id || cleanId, acc);
-            return acc;
-          }
-
-          // Secondary query by login_id directly if or filter didn't match (e.g. udise_code is null in DB)
-          var resIdOnly = await supabaseRest("/kids_students?login_id=ilike." + encodeURIComponent(cleanId));
-          if (Array.isArray(resIdOnly) && resIdOnly.length > 0) {
-            var matchedAcc = resIdOnly.find(function(a) {
-              return doesStudentMatchSchool(a, cleanUdise, normSchool);
-            });
-            if (matchedAcc) {
-              var normMatched = normalizeFetchedStudentRecord(matchedAcc, cleanUdise);
-              updateLocalStudentAccount(normMatched.login_id || cleanId, normMatched);
-              return normMatched;
+            matchedRaw = res[0];
+          } else {
+            // Secondary query by login_id directly if or filter didn't match (e.g. udise_code is null in DB)
+            var resIdOnly = await supabaseRest("/kids_students?login_id=ilike." + encodeURIComponent(cleanId));
+            if (Array.isArray(resIdOnly) && resIdOnly.length > 0) {
+              matchedRaw = resIdOnly.find(function(a) {
+                return doesStudentMatchSchool(a, cleanUdise, normSchool);
+              }) || null;
             }
           }
 
           // UUID primary-key fallback if login_id wasn't matched directly
-          if (typeof isValidUuid === "function" && isValidUuid(cleanId)) {
+          if (!matchedRaw && typeof isValidUuid === "function" && isValidUuid(cleanId)) {
             var resByUuid = await supabaseRest("/kids_students?id=eq." + encodeURIComponent(cleanId));
             if (Array.isArray(resByUuid) && resByUuid.length > 0) {
-              var matchedByUuid = resByUuid.find(function(a) {
+              matchedRaw = resByUuid.find(function(a) {
                 return doesStudentMatchSchool(a, cleanUdise, normSchool);
-              });
-              if (matchedByUuid) {
-                var normUuidAcc = normalizeFetchedStudentRecord(matchedByUuid, cleanUdise);
-                updateLocalStudentAccount(normUuidAcc.login_id || cleanId, normUuidAcc);
-                return normUuidAcc;
+              }) || null;
+            }
+          }
+
+          if (matchedRaw) {
+            var oldKidsClass = normalizeStudentClass(matchedRaw.student_class || matchedRaw.class_name || matchedRaw.class, "");
+            var erpLookupIds = [matchedRaw.login_id, matchedRaw.admission_no, matchedRaw.mobile].concat(candidateIds);
+            var erpLive = null;
+            try {
+              erpLive = await fetchErpLiveStudentRecord(udiseOrSchoolId || matchedRaw.udise_code || matchedRaw.school_id, erpLookupIds);
+            } catch(erpErr) {}
+
+            if (erpLive && erpLive.student_class) {
+              var erpNormClass = normalizeStudentClass(erpLive.student_class, "");
+              var effectiveClass = erpNormClass || erpLive.student_class;
+              matchedRaw.student_class = effectiveClass;
+              matchedRaw.class_name = effectiveClass;
+              matchedRaw.class = effectiveClass;
+              if (erpLive.student_name) matchedRaw.student_name = erpLive.student_name;
+
+              // Best-effort sync back to kids_students so Supabase kids_students stays aligned with ERP public.students
+              if ((erpNormClass === "Nursery" || erpNormClass === "LKG" || erpNormClass === "UKG") && oldKidsClass !== erpNormClass && matchedRaw.login_id) {
+                supabaseRest("/kids_students?login_id=eq." + encodeURIComponent(matchedRaw.login_id), {
+                  method: "PATCH",
+                  body: {
+                    student_class: erpNormClass,
+                    student_name: matchedRaw.student_name,
+                    updated_at: new Date().toISOString()
+                  }
+                }).catch(function(){});
               }
             }
+
+            var acc = normalizeFetchedStudentRecord(matchedRaw, cleanUdise);
+            updateLocalStudentAccount(acc.login_id || cleanId, acc);
+            return acc;
           }
         }
       } catch(e) {
@@ -4237,10 +4469,10 @@
     // =========================================================================
     function resolveHomeworkSchoolId(udiseOrSchoolId) {
       var s = String(udiseOrSchoolId || "").trim().toLowerCase();
-      if (s === "08150803534" || s === "the-abacus-academy" || s === "abacus" || s === "the abacus academy") {
+      if (s === "08150803534" || s === "the-abacus-academy" || s === "abacus" || s === "the abacus academy" || s === "taa") {
         return "the-abacus-academy";
       }
-      if (s === "08150803535" || s === "gr-children-academy" || s === "gr_academy" || s === "gr children academy" || s === "gr_children_academy") {
+      if (s === "08150803535" || s === "gr-children-academy" || s === "gr_academy" || s === "gr children academy" || s === "gr_children_academy" || s === "grca") {
         return "gr_academy";
       }
       if (s) return s;
@@ -4798,18 +5030,48 @@
         } else {
           query += "&school_id=eq." + encodeURIComponent(schoolId);
         }
-        var res = await supabaseRest(query);
+        var syncResults = await Promise.all([
+          supabaseRest(query),
+          fetchErpStudentsClassMap(schoolId).catch(function() { return null; })
+        ]);
+        var res = syncResults[0];
+        var erpMap = syncResults[1];
         if (Array.isArray(res)) {
           var mapped = res.map(function(r) {
-            var normCls = normalizeStudentClass(r.student_class || r.class_name || r.class, "");
+            var kidsCls = normalizeStudentClass(r.student_class || r.class_name || r.class, "");
+            var lid = String(r.login_id || "").trim();
+            var lidLower = lid.toLowerCase();
+            var mobDigits = lid.replace(/\D/g, "");
+            var erpMatch = null;
+            if (erpMap) {
+              erpMatch = (lidLower && erpMap.byAdmissionNo[lidLower]) ||
+                         (mobDigits.length >= 10 && erpMap.byMobile[mobDigits.slice(-10)]) ||
+                         null;
+            }
+            var normCls = kidsCls;
+            var stuName = r.student_name || "Student";
+            if (erpMatch && erpMatch.student_class) {
+              normCls = normalizeStudentClass(erpMatch.student_class, erpMatch.student_class);
+              if (erpMatch.student_name) stuName = erpMatch.student_name;
+              if ((normCls === "Nursery" || normCls === "LKG" || normCls === "UKG") && kidsCls !== normCls && lid) {
+                supabaseRest("/kids_students?login_id=eq." + encodeURIComponent(lid), {
+                  method: "PATCH",
+                  body: {
+                    student_class: normCls,
+                    student_name: stuName,
+                    updated_at: new Date().toISOString()
+                  }
+                }).catch(function(){});
+              }
+            }
             var stuSchool = (r.school_id === "abacus") ? "the-abacus-academy" :
                             ((r.school_id === "gr_academy") ? "gr-children-academy" : (r.school_id || (normSchool === "gr_academy" ? "gr-children-academy" : "the-abacus-academy")));
             return {
               student_id: String(r.login_id || r.id || "").trim(),
               db_id: String(r.id || "").trim(),
-              login_id: String(r.login_id || "").trim(),
-              admission_no: String(r.login_id || "").trim(),
-              student_name: r.student_name || "Student",
+              login_id: lid,
+              admission_no: lid,
+              student_name: stuName,
               class_name: normCls,
               student_class: normCls,
               school_id: stuSchool,
@@ -7476,10 +7738,13 @@
         var grStudents = await grResp.json();
         if (!Array.isArray(grStudents) || grStudents.length === 0) return;
 
-        var existing = await supabaseRest("/kids_students?udise_code=eq.08150803535&select=login_id");
-        var existingSet = {};
+        var existing = await supabaseRest("/kids_students?udise_code=eq.08150803535&select=login_id,student_class,student_name");
+        var existingMap = {};
         if (Array.isArray(existing)) {
-          existing.forEach(function(r) { existingSet[String(r.login_id).trim()] = true; });
+          existing.forEach(function(r) {
+            var k = String(r.login_id || "").trim();
+            if (k) existingMap[k] = r;
+          });
         }
 
         var classMap = {
@@ -7488,14 +7753,17 @@
           "grca-class-ukg": "UKG"
         };
         var toInsert = [];
+        var toUpdate = [];
         grStudents.forEach(function(s) {
           var lid = String(s.admission_no || "").trim();
-          if (lid && !existingSet[lid] && classMap[s.class_id]) {
+          var targetCls = classMap[s.class_id] || normalizeStudentClass(s.class_id, "");
+          if (!lid || (targetCls !== "Nursery" && targetCls !== "LKG" && targetCls !== "UKG")) return;
+          if (!existingMap[lid]) {
             toInsert.push({
               login_id: lid,
               password_hash: "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4",
               student_name: s.student_name,
-              student_class: classMap[s.class_id],
+              student_class: targetCls,
               school_id: "gr-children-academy",
               school_name: "GR Children Academy",
               udise_code: "08150803535",
@@ -7504,6 +7772,15 @@
               badges: [],
               tasks_completed: []
             });
+          } else {
+            var prevCls = normalizeStudentClass(existingMap[lid].student_class, "");
+            if (prevCls !== targetCls) {
+              toUpdate.push({
+                login_id: lid,
+                student_class: targetCls,
+                student_name: s.student_name || existingMap[lid].student_name
+              });
+            }
           }
         });
 
@@ -7512,6 +7789,18 @@
           if (typeof showToast === "function") {
             showToast(toInsert.length + " new GR students auto-synced!", "success");
           }
+        }
+        if (toUpdate.length > 0) {
+          await Promise.all(toUpdate.map(function(u) {
+            return supabaseRest("/kids_students?login_id=eq." + encodeURIComponent(u.login_id) + "&udise_code=eq.08150803535", {
+              method: "PATCH",
+              body: {
+                student_class: u.student_class,
+                student_name: u.student_name,
+                updated_at: new Date().toISOString()
+              }
+            }).catch(function(){});
+          }));
         }
       } catch (err) {
         console.log("GR Auto-Sync note:", err.message || err);
