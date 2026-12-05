@@ -4839,6 +4839,7 @@
         else if (parsed.gameUri.indexOf("hindi_vakya") !== -1) subName = "चित्र देखो, वाक्य चुनो";
         else if (parsed.gameUri.indexOf("nursery_hindi_swar") !== -1 || parsed.gameUri === "nursery:swar") subName = "Section 1: हिंदी स्वर (अ से अः) Quiz";
         else if (parsed.gameUri.indexOf("nursery_hindi_vyanjan") !== -1 || parsed.gameUri === "nursery:vyanjan") subName = "Section 2: हिंदी व्यंजन (क से ज्ञ) Quiz";
+        else if (parsed.gameUri.indexOf("nursery_abc_order_az") !== -1 || parsed.gameUri === "nursery:order_az") subName = "A–Z Order (Tap A to Z)";
       }
 
       var label = subName;
@@ -4862,6 +4863,7 @@
       var key = String(topicObj.module_key || "").toLowerCase();
       var title = String(topicObj.title || "").toLowerCase();
       var sub = String(subject || "").toLowerCase();
+      if (key === "nursery_abc_order_az") return "nursery_abc_order";
       if (key.indexOf("nursery_abc") === 0 || key === "nursery_phonics_sounds") return "nursery_abc";
       if (key.indexOf("nursery_num") === 0) return "nursery_math";
       if (key === "nursery_hindi_swar") return "nursery_hindi_swar";
@@ -4919,6 +4921,7 @@
     }
 
     function getGranularTopicMaxQuestions(type, subKey) {
+      if (type === "nursery_abc_order") return (typeof DATA_AZ !== "undefined" ? DATA_AZ.length : 26);
       if (type === "nursery_abc") return 26;
       if (type === "nursery_math") return 20;
       if (type === "nursery_hindi_swar") return (typeof DATA_SWAR !== "undefined" ? DATA_SWAR.length : 13);
@@ -5068,6 +5071,12 @@
       if (text.indexOf("vakya") !== -1 || text.indexOf("वाक्य") !== -1) {
         var vkMod = modules.find(function(m) { return m.tab === "hindi_vakya"; });
         if (vkMod) return vkMod;
+      }
+
+      // Nursery English: Sequential A-Z Order (Tap A to Z)
+      if (cls === "Nursery" && (text.indexOf("order_az") !== -1 || text.indexOf("a-z order") !== -1 || text.indexOf("a–z order") !== -1 || text.indexOf("tap a to z") !== -1 || text.indexOf("a to z") !== -1 || text.indexOf("correct order") !== -1)) {
+        var orderAzMod = modules.find(function(m) { return m.key === "nursery_abc_order_az"; });
+        if (orderAzMod) return orderAzMod;
       }
 
       // English Phonics / Letters A-Z
@@ -7637,7 +7646,7 @@
             { title: "Capital to Small Letter Match (A-Z)", module_key: "nursery_abc_match_small" },
             { title: "Missing Letters Quiz (A-M & N-Z)", module_key: "nursery_abc_missing_letters" },
             { title: "Choose Correct Letter Quiz (Full A-Z)", module_key: "nursery_abc_choose_letter" },
-            { title: "Write A-Z in Correct Order", module_key: "nursery_abc_order_az" }
+            { title: "A–Z Order (Tap A to Z) — Sequential Alphabet Game", module_key: "nursery_abc_order_az" }
           ]
         },
         "Mathematics": {
@@ -7913,7 +7922,7 @@
 
       toEl.min = "1";
       toEl.max = String(maxQ);
-      var defaultCount = (gType === "matra" && subKey !== "all") ? Math.min(5, maxQ) : Math.min(5, maxQ);
+      var defaultCount = (gType === "nursery_abc_order") ? maxQ : Math.min(5, maxQ);
       toEl.value = String(defaultCount);
 
       if (hintEl) {
@@ -9429,7 +9438,7 @@
 
       toEl.min = "1";
       toEl.max = String(maxQ);
-      var defaultCount = (gType === "matra" && subKey !== "all") ? Math.min(5, maxQ) : Math.min(5, maxQ);
+      var defaultCount = (gType === "nursery_abc_order") ? maxQ : Math.min(5, maxQ);
       toEl.value = String(defaultCount);
 
       if (hintEl) {
@@ -9657,7 +9666,7 @@
           { key: "nursery_abc_match_small", title: "English ABC: 🔠 Capital to Small Letter Match", section: "nursery", tab: "abc", abcSubTab: "match_small", mode: "learn" },
           { key: "nursery_abc_missing_letters", title: "English ABC: 🧩 Missing Letters (A–Z) Quiz", section: "nursery", tab: "abc", abcSubTab: "missing_letters", mode: "quiz" },
           { key: "nursery_abc_choose_letter", title: "English ABC: 🎯 Choose Correct Letter Quiz", section: "nursery", tab: "abc", abcSubTab: "choose_letter", mode: "quiz" },
-          { key: "nursery_abc_order_az", title: "English ABC: 🔢 Write A–Z in Correct Order", section: "nursery", tab: "abc", abcSubTab: "order_az", mode: "learn" },
+          { key: "nursery_abc_order_az", title: "English: 🔤 A–Z Order (Tap A to Z)", section: "nursery", tab: "order_az", abcSubTab: "order_az", mode: "quiz" },
           { key: "nursery_num_count_50", title: "Math: 🔢 Counting 1–50 Numbers Chart", section: "nursery", tab: "numbers", numSubTab: "count_50", mode: "learn" },
           { key: "nursery_num_count_tap_10", title: "Math: 👆 Count & Tap (1–10) Quiz", section: "nursery", tab: "numbers", numSubTab: "count_tap_10", mode: "quiz" },
           { key: "nursery_num_count_tap_20", title: "Math: 👆 Count & Tap (11–20) Quiz", section: "nursery", tab: "numbers", numSubTab: "count_tap_20", mode: "quiz" },
@@ -9743,6 +9752,15 @@
         mod = modules.find(function(m) { return m.key === hw.module_key; }) || modules[0];
       }
       hw.module_key = mod.key;
+
+      if (mod.key === "nursery_abc_order_az") {
+        appState.nurseryAbcOrderCurrentIdx = 0;
+        appState.nurseryAbcOrderPlaced = [];
+        appState.nurseryAbcOrderRound = (appState.nurseryAbcOrderRound || 0) + 1;
+        if ((!parsedQ || !parsedQ.fromQ) && appSession.homeworkSession) {
+          appSession.homeworkSession.targetQuestions = (typeof DATA_AZ !== "undefined" ? DATA_AZ.length : 26);
+        }
+      }
 
       if (parsedQ && parsedQ.sub) {
         var sVal = parsedQ.sub.toLowerCase();
@@ -9919,6 +9937,7 @@
       nursery: [
         { key: "phonics", label: "🔊 Phonic Sounds" },
         { key: "abc", label: "🔤 ABC & Letters" },
+        { key: "order_az", label: "🔤 A–Z Order (Tap A to Z)" },
         { key: "numbers", label: "🔢 Numbers & Counting" },
         { key: "swar", label: "🕉️ हिंदी स्वर (अ–अः)" },
         { key: "vyanjan", label: "🪔 हिंदी व्यंजन (क–ज्ञ)" },
@@ -34328,10 +34347,22 @@ var DATA_UKG_MATH_ADDITION = [
       renderCurrentView();
     }
 
+    function getNurseryOrderSequence() {
+      var hs = appSession.homeworkSession;
+      if (hs && appSession.activeHomeworkId && hs.fromQ && hs.toQ && hs.toQ >= hs.fromQ) {
+        var sIdx = Math.max(0, hs.fromQ - 1);
+        var eIdx = Math.min(DATA_AZ.length, hs.toQ);
+        var sliced = DATA_AZ.slice(sIdx, eIdx);
+        if (sliced.length > 0) return sliced;
+      }
+      return DATA_AZ;
+    }
+
     function resetNurseryOrderGame() {
       appState.nurseryAbcOrderCurrentIdx = 0;
       appState.nurseryAbcOrderPlaced = [];
       appState.nurseryAbcOrderRound = (appState.nurseryAbcOrderRound || 0) + 1;
+      if (typeof quizState !== "undefined") quizState.questionAttempts = 0;
       renderCurrentView();
     }
 
@@ -34364,29 +34395,95 @@ var DATA_UKG_MATH_ADDITION = [
     }
 
     function tapNurseryOrderTile(letter) {
+      var seqList = getNurseryOrderSequence();
       if (typeof appState.nurseryAbcOrderCurrentIdx !== "number") {
         appState.nurseryAbcOrderCurrentIdx = 0;
       }
       if (!appState.nurseryAbcOrderPlaced) {
         appState.nurseryAbcOrderPlaced = [];
       }
-      if (appState.nurseryAbcOrderCurrentIdx >= DATA_AZ.length) return;
+      if (appState.nurseryAbcOrderCurrentIdx >= seqList.length) return;
 
-      var targetItem = DATA_AZ[appState.nurseryAbcOrderCurrentIdx];
+      var targetItem = seqList[appState.nurseryAbcOrderCurrentIdx];
       var targetLetter = targetItem.letter;
+      var hs = appSession.homeworkSession;
 
       if (letter === targetLetter) {
+        var attempts = (hs && typeof hs.currentQuestionWrongTaps === "number")
+          ? hs.currentQuestionWrongTaps
+          : ((typeof quizState !== "undefined" && quizState.questionAttempts) || 0);
+        var earned = 0.0;
+        if (attempts === 0) earned = 1.0;
+        else if (attempts === 1) earned = 0.5;
+        else if (attempts === 2) earned = 0.2;
+
+        if (typeof quizState !== "undefined") quizState.questionAttempts = 0;
         appState.nurseryAbcOrderPlaced.push(letter);
         appState.nurseryAbcOrderCurrentIdx++;
         playTone("success");
         speak(letter + "! " + targetItem.word + "!", "en-IN");
 
-        if (appState.nurseryAbcOrderCurrentIdx === DATA_AZ.length) {
-          triggerConfetti();
-          addStar("🏆 A–Z Master!", "Hooray! You completed all 26 letters from A to Z in correct order! Awesome!", "en-IN");
+        if (appSession.activeHomeworkId && hs) {
+          var hwEarned = hs.isPracticeMode ? 0.0 : earned;
+          if (!hs.isPracticeMode) {
+            hs.totalScore = Number((hs.totalScore + hwEarned).toFixed(1));
+          }
+          hs.questionScores.push(hwEarned);
+          hs.currentQuestionWrongTaps = 0;
+          appSession.homeworkAnsweredCount = appState.nurseryAbcOrderCurrentIdx;
+          if (hwEarned > 0 && (appSession.type === "parent" || appSession.role === "student") && appSession.student) {
+            var stu = appSession.student;
+            stu.points = Number(((stu.points || 0) + hwEarned).toFixed(1));
+            stu.stars = Number(((stu.stars || 0) + hwEarned).toFixed(1));
+            appState.stars = Math.floor(stu.stars);
+            saveStudentSessionLocallyAndRemote(stu);
+            updateHeaderPointBadges(stu.points);
+            showPointPopAnimation(hwEarned);
+            checkRewardShelfMilestones(stu);
+          } else if (hwEarned > 0) {
+            appState.stars += Math.max(1, Math.round(hwEarned));
+            updateHeaderPointBadges(appState.stars);
+            showPointPopAnimation(hwEarned);
+          }
+        } else {
+          var freeEarned = attempts === 0 ? 0.5 : (attempts === 1 ? 0.2 : 0.0);
+          if (freeEarned > 0 && (appSession.type === "parent" || appSession.role === "student") && appSession.student) {
+            var freeStu = appSession.student;
+            freeStu.points = Number(((freeStu.points || 0) + freeEarned).toFixed(1));
+            freeStu.stars = Number(((freeStu.stars || 0) + freeEarned).toFixed(1));
+            appState.stars = Math.floor(freeStu.stars);
+            saveStudentSessionLocallyAndRemote(freeStu);
+            updateHeaderPointBadges(freeStu.points);
+            checkRewardShelfMilestones(freeStu);
+          } else if (freeEarned > 0) {
+            appState.stars += 1;
+            updateHeaderPointBadges(appState.stars);
+          }
         }
+
+        if (appState.nurseryAbcOrderCurrentIdx === seqList.length) {
+          triggerConfetti();
+          if (appSession.activeHomeworkId && hs) {
+            setTimeout(function() {
+              completeActiveHomeworkRecord(appSession.activeHomeworkId);
+            }, 600);
+            renderHeaderStatus();
+            renderCurrentView();
+            return;
+          } else {
+            addStar("🏆 A–Z Master!", "Hooray! You completed all " + seqList.length + " letters from A to Z in correct order! Awesome!", "en-IN");
+          }
+        }
+        renderHeaderStatus();
         renderCurrentView();
       } else {
+        if (typeof quizState !== "undefined") {
+          quizState.questionAttempts = (quizState.questionAttempts || 0) + 1;
+        }
+        if (hs && appSession.activeHomeworkId) {
+          hs.currentQuestionWrongTaps = (hs.currentQuestionWrongTaps || 0) + 1;
+          hs.totalWrongTapsAllQs = (hs.totalWrongTapsAllQs || 0) + 1;
+        }
         playTone("wrong");
         markWrong("Find letter " + targetLetter, "en-IN");
       }
@@ -35847,7 +35944,7 @@ function setNurseryNumSubTab(st) {
           html += '  <div>';
           html += '    <span class="section-badge" style="background:#0288D1;">Age 3-4 Years</span>';
           html += '    <div class="section-name">Nursery Modules ' + (curClass === 'Nursery' ? '✓' : '') + '</div>';
-          html += '    <div class="section-desc">Phonic Sounds • Letters A-Z • Hindi Swar &amp; Vyanjan • 1-50 Counting • Shapes • Before/After</div>';
+          html += '    <div class="section-desc">Phonic Sounds • Letters A-Z &amp; A–Z Order • Hindi Swar &amp; Vyanjan • 1-50 Counting • Shapes • Before/After</div>';
           html += '  </div>';
           html += '  <div class="safe-emoji" style="font-size: 44px;">🧸</div>';
           html += '</div>';
@@ -35893,7 +35990,7 @@ function setNurseryNumSubTab(st) {
             html += '  <div>';
             html += '    <span class="section-badge" style="background:#0288D1;">Age 3-4 Years</span>';
             html += '    <div class="section-name">Nursery Modules</div>';
-            html += '    <div class="section-desc">Phonic Sounds • Letters A-Z • Hindi Swar &amp; Vyanjan • 1-50 Counting • Shapes • Before/After</div>';
+            html += '    <div class="section-desc">Phonic Sounds • Letters A-Z &amp; A–Z Order • Hindi Swar &amp; Vyanjan • 1-50 Counting • Shapes • Before/After</div>';
             html += '  </div>';
             html += '  <div class="safe-emoji" style="font-size: 44px;">🧸</div>';
             html += '</div>';
@@ -36157,6 +36254,81 @@ function setNurseryNumSubTab(st) {
         }
         out += '</div>';
         out += renderCompletedPreviewCard();
+      }
+      return out;
+    }
+
+    // Shared Helper: Nursery English A-Z Ordering / Tap-to-Fill Game
+    function renderNurseryOrderAzGame() {
+      var seqList = getNurseryOrderSequence();
+      var curTargetIdx = appState.nurseryAbcOrderCurrentIdx || 0;
+      var isAllAzComplete = (curTargetIdx >= seqList.length);
+      var nextTargetChar = !isAllAzComplete ? seqList[curTargetIdx].letter : "";
+      var hs = appSession.homeworkSession;
+      var firstLet = seqList[0] ? seqList[0].letter : "A";
+      var lastLet = seqList[seqList.length - 1] ? seqList[seqList.length - 1].letter : "Z";
+      var rangeTitle = firstLet + "–" + lastLet;
+      var roundKey = (appState.nurseryAbcOrderRound || 0) + "_" + firstLet + "_" + seqList.length;
+
+      autoSpeak("nurs_order_az_" + roundKey, "Tap letters in alphabetical order from " + firstLet + " to " + lastLet + "! Find letter " + nextTargetChar, "en-IN");
+
+      var out = "";
+      out += '<div style="background:#E3F2FD; border:2px solid #90CAF9; border-radius:14px; padding:10px 14px; margin:4px auto 10px; max-width:440px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">';
+      out += '  <div>';
+      out += '    <div style="font-size:11px; font-weight:900; color:#1565C0; letter-spacing:0.3px;">🔤 NURSERY ENGLISH • A–Z ORDER GAME</div>';
+      out += '    <div style="font-size:14px; font-weight:900; color:#0D47A1;">Tap letters in sequence (' + rangeTitle + ')</div>';
+      out += '  </div>';
+      out += '  <button type="button" onclick="safeAction(function(){ resetNurseryOrderGame(); })" style="background:#FFF; color:#1565C0; border:1.5px solid #90CAF9; border-radius:10px; padding:6px 10px; font-size:11px; font-weight:900; cursor:pointer;">🔄 Reset</button>';
+      out += '</div>';
+
+      if (appSession.activeHomeworkId && hs) {
+        out += '<div style="display:flex; justify-content:space-between; align-items:center; background:#FFF8E1; border:1.5px solid #FFE082; border-radius:12px; padding:8px 12px; margin:4px auto 10px; max-width:420px; font-size:12px; font-weight:900; color:#E65100;">';
+        out += '  <span>📝 Letters Placed: ' + Math.min(curTargetIdx, seqList.length) + ' / ' + seqList.length + '</span>';
+        out += '  <span>⭐ Score: ' + (hs.totalScore || 0) + ' Pts</span>';
+        out += '</div>';
+      }
+
+      out += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'Tap letters in order from ' + firstLet + ' to ' + lastLet + '! Find letter ' + nextTargetChar + '\', \'en-IN\'); })" style="font-size: 14px; font-weight: 800; color: #1565C0; text-align: center; margin-bottom: 6px;">Tap letters in ' + rangeTitle + ' order: Find letter <span style="font-size:18px;color:#E65100;font-weight:900;">' + (isAllAzComplete ? "Done!" : nextTargetChar) + '</span> 🔊</div>';
+
+      // Empty A-Z Slots Grid (Top)
+      out += '<div class="order-box-grid">';
+      for (var bi = 0; bi < seqList.length; bi++) {
+        var boxLet = seqList[bi].letter;
+        if (bi < curTargetIdx) {
+          out += '<div class="order-slot placed">' + boxLet + '</div>';
+        } else if (bi === curTargetIdx) {
+          out += '<div class="order-slot target"><span class="dash-blank" style="font-size:16px;">___</span></div>';
+        } else {
+          out += '<div class="order-slot">' + (bi + 1) + '</div>';
+        }
+      }
+      out += '</div>';
+
+      if (isAllAzComplete) {
+        out += '<div class="quiz-completed-card" style="background:#E8F5E9;border:3px solid #4CAF50;border-radius:18px;padding:18px;text-align:center;margin:14px auto;max-width:340px;animation:popIn 0.3s ease-out;">';
+        out += '  <div style="font-size:42px;margin-bottom:4px;">🏆🌟🎉</div>';
+        out += '  <div style="font-size:22px;font-weight:900;color:#2E7D32;">A to Z Master!</div>';
+        out += '  <div style="font-size:14px;font-weight:700;color:#388E3C;margin-top:4px;">You completed all ' + seqList.length + ' letters in correct order!</div>';
+        out += '  <div style="margin-top:14px;">';
+        out += '    <button class="nav-btn" style="background:#43A047;color:#fff;padding:10px 24px;font-size:16px;font-weight:900;border-radius:12px;border:none;cursor:pointer;box-shadow:0 4px 12px rgba(67,160,71,0.3);" onclick="safeAction(function(){ resetNurseryOrderGame(); })">Play Again 🔄</button>';
+        out += '  </div>';
+        out += '</div>';
+      } else {
+        // Shuffled Letter Tiles Grid (Bottom)
+        var orderTilesKey = "nurs_order_tiles_round_" + roundKey;
+        var shuffledTiles = getShuffledOptions(orderTilesKey, function() {
+          return fisherYatesShuffle(seqList.map(function(x){ return x.letter; }));
+        });
+
+        out += '<div class="order-tiles-grid">';
+        for (var ti = 0; ti < shuffledTiles.length; ti++) {
+          var tChar = shuffledTiles[ti];
+          var targetCharIdx = seqList.findIndex(function(x){ return x.letter === tChar; });
+          var isPlaced = (targetCharIdx !== -1 && targetCharIdx < curTargetIdx);
+          var tileCls = "order-tile-btn" + (isPlaced ? " placed" : "");
+          out += '<button class="' + tileCls + '"' + (isPlaced ? ' disabled' : '') + ' onclick="safeAction(function(){ tapNurseryOrderTile(\'' + tChar + '\'); })">' + tChar + '</button>';
+        }
+        out += '</div>';
       }
       return out;
     }
@@ -36486,55 +36658,14 @@ function setNurseryNumSubTab(st) {
         // SUB-TAB 6: 🔢 WRITE A–Z IN CORRECT ORDER (BY TAPPING)
         // =========================================================================
         else if (appState.nurseryAbcSubTab === "order_az") {
-          var curTargetIdx = appState.nurseryAbcOrderCurrentIdx || 0;
-          var isAllAzComplete = (curTargetIdx >= DATA_AZ.length);
-          var nextTargetChar = !isAllAzComplete ? DATA_AZ[curTargetIdx].letter : "";
-
-          autoSpeak("nurs_order_az_" + (appState.nurseryAbcOrderRound || 0), "Tap letters in alphabetical order from A to Z! Find letter " + nextTargetChar, "en-IN");
-
-          html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'Tap letters in order from A to Z! Find letter ' + nextTargetChar + '\', \'en-IN\'); })" style="font-size: 14px; font-weight: 800; color: #1565C0; text-align: center; margin-bottom: 6px;">Tap letters in A–Z order: Find letter <span style="font-size:18px;color:#E65100;font-weight:900;">' + (isAllAzComplete ? "Done!" : nextTargetChar) + '</span> 🔊</div>';
-
-          // 26 Numbered Boxes (Top Grid)
-          html += '<div class="order-box-grid">';
-          for (var bi = 0; bi < DATA_AZ.length; bi++) {
-            var boxLet = DATA_AZ[bi].letter;
-            if (bi < curTargetIdx) {
-              html += '<div class="order-slot placed">' + boxLet + '</div>';
-            } else if (bi === curTargetIdx) {
-              html += '<div class="order-slot target"><span class="dash-blank" style="font-size:16px;">___</span></div>';
-            } else {
-              html += '<div class="order-slot">' + (bi + 1) + '</div>';
-            }
-          }
-          html += '</div>';
-
-          if (isAllAzComplete) {
-            html += '<div class="quiz-completed-card" style="background:#E8F5E9;border:3px solid #4CAF50;border-radius:18px;padding:18px;text-align:center;margin:14px auto;max-width:340px;animation:popIn 0.3s ease-out;">';
-            html += '  <div style="font-size:42px;margin-bottom:4px;">🏆🌟🎉</div>';
-            html += '  <div style="font-size:22px;font-weight:900;color:#2E7D32;">A to Z Master!</div>';
-            html += '  <div style="font-size:14px;font-weight:700;color:#388E3C;margin-top:4px;">You completed all 26 letters in correct order!</div>';
-            html += '  <div style="margin-top:14px;">';
-            html += '    <button class="nav-btn" style="background:#43A047;color:#fff;padding:10px 24px;font-size:16px;font-weight:900;border-radius:12px;border:none;cursor:pointer;box-shadow:0 4px 12px rgba(67,160,71,0.3);" onclick="safeAction(function(){ resetNurseryOrderGame(); })">Play Again 🔄</button>';
-            html += '  </div>';
-            html += '</div>';
-          } else {
-            // 26 Shuffled Tile Buttons (Bottom Grid)
-            var orderTilesKey = "nurs_order_tiles_round_" + (appState.nurseryAbcOrderRound || 0);
-            var shuffled26 = getShuffledOptions(orderTilesKey, function() {
-              return fisherYatesShuffle(DATA_AZ.map(function(x){ return x.letter; }));
-            });
-
-            html += '<div class="order-tiles-grid">';
-            for (var ti = 0; ti < shuffled26.length; ti++) {
-              var tChar = shuffled26[ti];
-              var targetCharIdx = DATA_AZ.findIndex(function(x){ return x.letter === tChar; });
-              var isPlaced = (targetCharIdx !== -1 && targetCharIdx < curTargetIdx);
-              var tileCls = "order-tile-btn" + (isPlaced ? " placed" : "");
-              html += '<button class="' + tileCls + '" onclick="safeAction(function(){ tapNurseryOrderTile(\'' + tChar + '\'); })">' + tChar + '</button>';
-            }
-            html += '</div>';
-          }
+          html += renderNurseryOrderAzGame();
         }
+      }
+
+      // TAB 2B: 🔤 A–Z Order (Tap A to Z) — Dedicated Visible Tab
+      else if (tabKey === "order_az") {
+        if (filterBar) filterBar.style.display = "none";
+        html += renderNurseryOrderAzGame();
       }
 
       // TAB 3: 🔢 Numbers & Counting (14 Dedicated Nursery Sub-Tabs)
