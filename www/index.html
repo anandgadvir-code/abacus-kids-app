@@ -3030,8 +3030,21 @@
       if (appSession.principalObj && appSession.principalObj.udise_code) return appSession.principalObj.udise_code;
       if (appSession.teacherObj && appSession.teacherObj.udise_code) return appSession.teacherObj.udise_code;
       if (appSession.student && appSession.student.udise_code) return appSession.student.udise_code;
-      if (schoolId === "the-abacus-academy" || schoolId === "abacus") return "08150803534";
-      if (schoolId === "gr-children-academy" || schoolId === "gr_academy") return "08150803535";
+      var s = String(schoolId || "").trim();
+      var sLow = s.toLowerCase();
+      if (sLow === "the-abacus-academy" || sLow === "abacus" || sLow === "taa") return "08150803534";
+      if (sLow === "gr-children-academy" || sLow === "gr_academy" || sLow === "grca") return "08150803535";
+      if (/^school-\d{6,15}$/i.test(s)) return s.replace(/^school-/i, "");
+      if (/^\d{6,15}$/.test(s)) return s;
+      try {
+        if (typeof getLocalUdiseAccounts === "function") {
+          var accounts = getLocalUdiseAccounts();
+          var matched = accounts.find(function(a) {
+            return a && a.school_id && String(a.school_id).trim().toLowerCase() === sLow && a.udise_code;
+          });
+          if (matched && matched.udise_code) return String(matched.udise_code).trim();
+        }
+      } catch(e) {}
       return "08150803534";
     }
 
@@ -3803,9 +3816,33 @@
       if (!cleanUdise && normSchool) {
         if (normSchool === "the-abacus-academy") cleanUdise = "08150803534";
         else if (normSchool === "gr_academy") cleanUdise = "08150803535";
+        else {
+          try {
+            if (typeof getLocalUdiseAccounts === "function") {
+              var uAcc = getLocalUdiseAccounts().find(function(a) {
+                return a && a.school_id && resolveHomeworkSchoolId(a.school_id) === normSchool && a.udise_code;
+              });
+              if (uAcc) cleanUdise = String(uAcc.udise_code).trim();
+            }
+          } catch(e) {}
+        }
       }
-      if (!normSchool && cleanUdise) {
-        normSchool = resolveHomeworkSchoolId(cleanUdise);
+      if ((!normSchool || /^school-\d+$/i.test(normSchool) || /^\d+$/.test(normSchool)) && cleanUdise) {
+        if (cleanUdise === "08150803534") normSchool = "the-abacus-academy";
+        else if (cleanUdise === "08150803535") normSchool = "gr_academy";
+        else {
+          try {
+            if (typeof getLocalUdiseAccounts === "function") {
+              var uByCode = getLocalUdiseAccounts().find(function(a) {
+                return a && String(a.udise_code || "").trim() === cleanUdise && a.school_id;
+              });
+              if (uByCode) normSchool = resolveHomeworkSchoolId(uByCode.school_id);
+            }
+          } catch(e) {}
+          if (!normSchool || /^\d+$/.test(normSchool)) {
+            normSchool = "school-" + cleanUdise;
+          }
+        }
       }
       return {
         udiseCode: cleanUdise,
@@ -3824,7 +3861,12 @@
         if (resolved.udiseCode) normalized.udise_code = resolved.udiseCode;
       }
       if (!normalized.school_id && normalized.udise_code) {
-        normalized.school_id = (normalized.udise_code === "08150803535") ? "gr-children-academy" : "the-abacus-academy";
+        if (normalized.udise_code === "08150803535") normalized.school_id = "gr-children-academy";
+        else if (normalized.udise_code === "08150803534") normalized.school_id = "the-abacus-academy";
+        else {
+          var scopeFromUdise = resolveUdiseAndSchool(normalized.udise_code);
+          normalized.school_id = scopeFromUdise.schoolId || ("school-" + normalized.udise_code);
+        }
       }
       var freshClass = normalizeStudentClass(normalized.student_class || normalized.class_name || normalized.class, "Nursery");
       normalized.student_class = freshClass;
@@ -3841,6 +3883,7 @@
     };
 
     function getErpQueryClientForSchool(udiseOrSchoolId) {
+      var raw = String(udiseOrSchoolId || "").trim();
       var scope = resolveUdiseAndSchool(udiseOrSchoolId);
       var normSchool = scope.schoolId || resolveHomeworkSchoolId(getActiveSchoolId());
       if (normSchool === "gr_academy" || scope.udiseCode === "08150803535") {
@@ -3851,11 +3894,34 @@
           schoolIds: []
         };
       }
+      if (normSchool === "the-abacus-academy" || scope.udiseCode === "08150803534") {
+        return {
+          normSchool: "the-abacus-academy",
+          url: SUPABASE_CONFIG.url,
+          anonKey: SUPABASE_CONFIG.anonKey,
+          schoolIds: ["the-abacus-academy", "abacus", "TAA", "taa"]
+        };
+      }
+      var dynamicSchoolIds = [];
+      [raw, normSchool, scope.udiseCode].forEach(function(val) {
+        var s = String(val || "").trim();
+        if (s && dynamicSchoolIds.indexOf(s) === -1) dynamicSchoolIds.push(s);
+      });
+      try {
+        if (typeof getLocalUdiseAccounts === "function" && scope.udiseCode) {
+          getLocalUdiseAccounts().forEach(function(a) {
+            if (a && String(a.udise_code || "").trim() === scope.udiseCode && a.school_id) {
+              var sid = String(a.school_id).trim();
+              if (sid && dynamicSchoolIds.indexOf(sid) === -1) dynamicSchoolIds.push(sid);
+            }
+          });
+        }
+      } catch(e) {}
       return {
-        normSchool: "the-abacus-academy",
+        normSchool: normSchool,
         url: SUPABASE_CONFIG.url,
         anonKey: SUPABASE_CONFIG.anonKey,
-        schoolIds: ["the-abacus-academy", "abacus", "TAA", "taa"]
+        schoolIds: dynamicSchoolIds
       };
     }
 
@@ -3980,7 +4046,8 @@
         student_name: activeRow.student_name ? String(activeRow.student_name).trim() : "",
         class_id: activeRow.class_id ? String(activeRow.class_id).trim() : "",
         admission_no: activeRow.admission_no ? String(activeRow.admission_no).trim() : "",
-        mobile: activeRow.mobile ? String(activeRow.mobile).trim() : ""
+        mobile: activeRow.mobile ? String(activeRow.mobile).trim() : "",
+        school_id: activeRow.school_id ? String(activeRow.school_id).trim() : ""
       };
     }
 
@@ -4030,7 +4097,9 @@
           student_class: resolvedClass,
           student_name: r.student_name ? String(r.student_name).trim() : "",
           class_id: r.class_id ? String(r.class_id).trim() : "",
-          admission_no: r.admission_no ? String(r.admission_no).trim() : ""
+          admission_no: r.admission_no ? String(r.admission_no).trim() : "",
+          mobile: r.mobile ? String(r.mobile).trim() : "",
+          school_id: r.school_id ? String(r.school_id).trim() : ""
         };
         if (entry.admission_no) {
           byAdmissionNo[entry.admission_no.toLowerCase()] = entry;
@@ -4041,7 +4110,7 @@
         }
       });
 
-      return { byAdmissionNo: byAdmissionNo, byMobile: byMobile };
+      return { byAdmissionNo: byAdmissionNo, byMobile: byMobile, rows: rows };
     }
 
     function doesStudentMatchSchool(acc, cleanUdise, normSchool) {
@@ -4141,6 +4210,36 @@
             return acc;
           }
         }
+
+        // Fallback for brand-new Nursery/LKG/UKG students added in ERP public.students before trigger backfill
+        var erpDirect = await fetchErpLiveStudentRecord(udiseOrSchoolId, candidateIds);
+        if (erpDirect && erpDirect.student_class) {
+          var directNormClass = normalizeStudentClass(erpDirect.student_class, "");
+          if (directNormClass === "Nursery" || directNormClass === "LKG" || directNormClass === "UKG") {
+            var directSchool = erpDirect.school_id || (cleanUdise === "08150803535" ? "gr-children-academy" : (normSchool || "the-abacus-academy"));
+            var directSchoolObj = (typeof getSchoolDisplayMeta === "function") ? getSchoolDisplayMeta(directSchool, cleanUdise) : null;
+            var newLoginId = String(erpDirect.admission_no || candidateIds[0] || "").trim();
+            if (newLoginId) {
+              var newStudentPayload = {
+                udise_code: cleanUdise || getUdiseCodeForSchool(directSchool),
+                login_id: newLoginId,
+                password_hash: "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4",
+                student_name: erpDirect.student_name || "Student",
+                student_class: directNormClass,
+                school_id: (directSchool === "abacus") ? "the-abacus-academy" : ((directSchool === "gr_academy") ? "gr-children-academy" : directSchool),
+                school_name: (directSchoolObj && directSchoolObj.name) || "Abacus Academy",
+                points: 0,
+                stars: 0,
+                badges: [],
+                tasks_completed: []
+              };
+              supabaseRest("/kids_students", { method: "POST", body: newStudentPayload }).catch(function(){});
+              var normDirectAcc = normalizeFetchedStudentRecord(newStudentPayload, cleanUdise);
+              updateLocalStudentAccount(normDirectAcc.login_id, normDirectAcc);
+              return normDirectAcc;
+            }
+          }
+        }
       } catch(e) {
         console.log("Supabase kids_students query note:", e.message || e);
       }
@@ -4209,6 +4308,12 @@
     // =========================================================================
     function getActiveSchoolId() {
       // Auto-resolve school identity directly from authenticated UDISE session
+      if (appSession.type === "principal" && appSession.principalObj && appSession.principalObj.school_id) {
+        return appSession.principalObj.school_id;
+      }
+      if (appSession.type === "teacher" && appSession.teacherObj && appSession.teacherObj.school_id) {
+        return appSession.teacherObj.school_id;
+      }
       if (appSession.student && (appSession.student.school_id || appSession.student.udise_code)) {
         return resolveHomeworkSchoolId(appSession.student.school_id || appSession.student.udise_code);
       }
@@ -4221,9 +4326,49 @@
       return localStorage.getItem("taa_active_school_id") || "the-abacus-academy";
     }
 
+    function getSchoolDisplayMeta(schoolId, udiseCode) {
+      var id = String(schoolId || "").trim();
+      if (SCHOOLS_CONFIG[id]) return SCHOOLS_CONFIG[id];
+      var norm = resolveHomeworkSchoolId(id || udiseCode);
+      if (SCHOOLS_CONFIG[norm]) return SCHOOLS_CONFIG[norm];
+      if (norm === "gr_academy") return SCHOOLS_CONFIG["gr-children-academy"];
+
+      var cleanUdise = String(udiseCode || getUdiseCodeForSchool(id) || "").trim();
+      var dynamicName = "";
+      if (appSession.principalObj && appSession.principalObj.school_name) dynamicName = appSession.principalObj.school_name;
+      else if (appSession.teacherObj && appSession.teacherObj.school_name) dynamicName = appSession.teacherObj.school_name;
+      else if (appSession.student && appSession.student.school_name) dynamicName = appSession.student.school_name;
+      else if (appSession.subscription && appSession.subscription.school_name) dynamicName = appSession.subscription.school_name;
+
+      if (!dynamicName && cleanUdise) {
+        try {
+          if (typeof getLocalSchoolSubscriptions === "function") {
+            var subMatch = getLocalSchoolSubscriptions().find(function(s) { return String(s.udise_code || "").trim() === cleanUdise; });
+            if (subMatch && subMatch.school_name) dynamicName = subMatch.school_name;
+          }
+          if (!dynamicName && typeof getLocalUdiseAccounts === "function") {
+            var uMatch = getLocalUdiseAccounts().find(function(a) { return String(a.udise_code || "").trim() === cleanUdise && a.school_name; });
+            if (uMatch && uMatch.school_name) dynamicName = uMatch.school_name;
+          }
+        } catch(e) {}
+      }
+      if (!dynamicName) {
+        dynamicName = (id && id !== "the-abacus-academy")
+          ? id.replace(/[-_]+/g, " ").replace(/\b\w/g, function(ch) { return ch.toUpperCase(); })
+          : "The Abacus Academy";
+      }
+
+      return Object.assign({}, SCHOOLS_CONFIG["the-abacus-academy"], {
+        id: id || norm || "the-abacus-academy",
+        name: dynamicName,
+        fullName: dynamicName,
+        shortName: dynamicName
+      });
+    }
+
     function getActiveSchool() {
       var id = getActiveSchoolId();
-      return SCHOOLS_CONFIG[id] || SCHOOLS_CONFIG["the-abacus-academy"];
+      return getSchoolDisplayMeta(id, getActiveUdiseCode());
     }
 
     function setActiveSchoolId(newId) {
@@ -5022,13 +5167,25 @@
       schoolId = schoolId || getActiveSchoolId();
       var normSchool = resolveHomeworkSchoolId(schoolId);
       try {
+        var scope = resolveUdiseAndSchool(schoolId);
         var query = "/kids_students?select=id,login_id,student_name,student_class,school_id,udise_code,points,stars,badges";
         if (normSchool === "the-abacus-academy") {
           query += "&or=(udise_code.eq.08150803534,school_id.eq.the-abacus-academy,school_id.eq.abacus)";
         } else if (normSchool === "gr_academy") {
           query += "&or=(udise_code.eq.08150803535,school_id.eq.gr-children-academy,school_id.eq.gr_academy)";
         } else {
-          query += "&school_id=eq." + encodeURIComponent(schoolId);
+          var schoolFilters = [];
+          [schoolId, normSchool].forEach(function(s) {
+            if (s) schoolFilters.push("school_id.eq." + encodeURIComponent(s));
+          });
+          if (scope.udiseCode) {
+            schoolFilters.push("udise_code.eq." + encodeURIComponent(scope.udiseCode));
+          }
+          if (schoolFilters.length > 1) {
+            query += "&or=(" + schoolFilters.join(",") + ")";
+          } else {
+            query += "&school_id=eq." + encodeURIComponent(schoolId);
+          }
         }
         var syncResults = await Promise.all([
           supabaseRest(query),
@@ -5065,7 +5222,7 @@
               }
             }
             var stuSchool = (r.school_id === "abacus") ? "the-abacus-academy" :
-                            ((r.school_id === "gr_academy") ? "gr-children-academy" : (r.school_id || (normSchool === "gr_academy" ? "gr-children-academy" : "the-abacus-academy")));
+                            ((r.school_id === "gr_academy") ? "gr-children-academy" : (r.school_id || (normSchool === "gr_academy" ? "gr-children-academy" : (normSchool === "the-abacus-academy" ? "the-abacus-academy" : schoolId))));
             return {
               student_id: String(r.login_id || r.id || "").trim(),
               db_id: String(r.id || "").trim(),
@@ -5075,13 +5232,50 @@
               class_name: normCls,
               student_class: normCls,
               school_id: stuSchool,
-              udise_code: String(r.udise_code || (normSchool === "gr_academy" ? "08150803535" : (normSchool === "the-abacus-academy" ? "08150803534" : ""))).trim(),
+              udise_code: String(r.udise_code || scope.udiseCode || (normSchool === "gr_academy" ? "08150803535" : (normSchool === "the-abacus-academy" ? "08150803534" : ""))).trim(),
               total_points: Number(r.points) || 0,
               points: Number(r.points) || 0,
               stars: Number(r.stars) || 0,
               badges: Array.isArray(r.badges) && r.badges.length > 0 ? r.badges : ["Welcome Explorer 🌟"]
             };
           });
+
+          // Include any brand-new Nursery/LKG/UKG ERP students not yet present in kids_students
+          if (erpMap && erpMap.byAdmissionNo) {
+            var seenLoginIds = {};
+            mapped.forEach(function(m) {
+              var k = String(m.login_id || m.student_id || "").trim().toLowerCase();
+              if (k) seenLoginIds[k] = true;
+            });
+            Object.keys(erpMap.byAdmissionNo).forEach(function(admKey) {
+              if (seenLoginIds[admKey]) return;
+              var eEntry = erpMap.byAdmissionNo[admKey];
+              var eCls = normalizeStudentClass(eEntry.student_class, "");
+              if (eCls !== "Nursery" && eCls !== "LKG" && eCls !== "UKG") return;
+              var lid = String(eEntry.admission_no || admKey).trim();
+              if (!lid) return;
+              seenLoginIds[admKey] = true;
+              var eSchool = (normSchool === "gr_academy") ? "gr-children-academy" :
+                            ((normSchool === "the-abacus-academy") ? "the-abacus-academy" : (eEntry.school_id || schoolId));
+              var eUdise = scope.udiseCode || getUdiseCodeForSchool(eSchool);
+              mapped.push({
+                student_id: lid,
+                db_id: "",
+                login_id: lid,
+                admission_no: lid,
+                student_name: eEntry.student_name || "Student",
+                class_name: eCls,
+                student_class: eCls,
+                school_id: eSchool,
+                udise_code: eUdise,
+                total_points: 0,
+                points: 0,
+                stars: 0,
+                badges: ["Welcome Explorer 🌟"]
+              });
+            });
+          }
+
           saveLocalCachedSchoolStudents(schoolId, mapped);
 
           // Overwrite local student accounts cache for this school so moved students never retain old class
@@ -5730,7 +5924,7 @@
       appSession.role = "student";
       appSession.student = account;
       appSession.parentClass = studentClass;
-      appSession.schoolId = account.school_id || (studentUdise === "08150803535" ? "gr-children-academy" : "the-abacus-academy");
+      appSession.schoolId = account.school_id || (studentUdise === "08150803535" ? "gr-children-academy" : (studentUdise === "08150803534" ? "the-abacus-academy" : (resolveUdiseAndSchool(studentUdise).schoolId || ("school-" + studentUdise))));
       appSession.parentTab = "homework";
       appState.stars = Math.floor(account.stars || account.points || account.total_points || 0);
 
