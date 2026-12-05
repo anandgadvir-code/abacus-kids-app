@@ -3586,10 +3586,20 @@
 
     function normalizeAssignedClass(cls) {
       var s = String(cls || "").trim().toLowerCase();
-      if (s === "nursery" || s.indexOf("nursery") !== -1) return "Nursery";
-      if (s === "lkg" || s.indexOf("lkg") !== -1) return "LKG";
-      if (s === "ukg" || s.indexOf("ukg") !== -1) return "UKG";
+      var compact = s.replace(/[\s._-]+/g, "");
+      if (s === "nursery" || compact.indexOf("nursery") !== -1) return "Nursery";
+      if (s === "lkg" || compact.indexOf("lkg") !== -1) return "LKG";
+      if (s === "ukg" || compact.indexOf("ukg") !== -1) return "UKG";
       return "ALL";
+    }
+
+    function normalizeStudentClass(cls, fallback) {
+      var raw = String(cls || "").trim();
+      var compact = raw.toLowerCase().replace(/[\s._-]+/g, "");
+      if (compact === "nursery" || compact.indexOf("nursery") !== -1 || compact === "nur") return "Nursery";
+      if (compact === "lkg" || compact.indexOf("lkg") !== -1 || compact.indexOf("lowerkg") !== -1) return "LKG";
+      if (compact === "ukg" || compact.indexOf("ukg") !== -1 || compact.indexOf("upperkg") !== -1) return "UKG";
+      return (typeof fallback === "string") ? fallback : (raw || "Nursery");
     }
 
     function getLocalUdiseAccounts() {
@@ -3754,14 +3764,30 @@
 
     function updateLocalStudentAccount(loginId, updates) {
       var accounts = getLocalStudentAccounts();
-      var cleanId = String(loginId || "").trim();
+      var cleanId = String(loginId || (updates && (updates.login_id || updates.student_id)) || "").trim();
+      var cleanIdLower = cleanId.toLowerCase();
+      var targetSchool = updates && (updates.school_id || updates.udise_code)
+        ? resolveHomeworkSchoolId(updates.school_id || updates.udise_code)
+        : "";
+      var normalizedUpdates = Object.assign({}, updates);
+      if (normalizedUpdates.student_class || normalizedUpdates.class_name || normalizedUpdates.class) {
+        var normCls = normalizeStudentClass(normalizedUpdates.student_class || normalizedUpdates.class_name || normalizedUpdates.class, "Nursery");
+        normalizedUpdates.student_class = normCls;
+        normalizedUpdates.class_name = normCls;
+        normalizedUpdates.class = normCls;
+      }
+
       var idx = accounts.findIndex(function(a) {
-        return String(a.login_id || a.student_id || a.mobile).trim() === cleanId;
+        var aId = String(a.login_id || a.student_id || a.mobile || "").trim().toLowerCase();
+        if (!cleanIdLower || aId !== cleanIdLower) return false;
+        if (!targetSchool) return true;
+        var aSchool = (a.school_id || a.udise_code) ? resolveHomeworkSchoolId(a.school_id || a.udise_code) : "";
+        return !aSchool || aSchool === targetSchool;
       });
       if (idx !== -1) {
-        Object.assign(accounts[idx], updates);
+        Object.assign(accounts[idx], normalizedUpdates);
       } else {
-        accounts.push(Object.assign({ login_id: cleanId }, updates));
+        accounts.push(Object.assign({ login_id: cleanId }, normalizedUpdates));
       }
       try {
         localStorage.setItem("taa_student_accounts_cache", JSON.stringify(accounts));
@@ -3769,59 +3795,140 @@
       return accounts;
     }
 
-    async function getStudentAccount(udiseCode, loginId) {
-      if (arguments.length === 1) {
-        loginId = udiseCode;
-        udiseCode = "";
+    function resolveUdiseAndSchool(udiseOrSchoolId) {
+      var raw = String(udiseOrSchoolId || "").trim();
+      var digits = raw.replace(/\D/g, "");
+      var normSchool = raw ? resolveHomeworkSchoolId(raw) : "";
+      var cleanUdise = digits;
+      if (!cleanUdise && normSchool) {
+        if (normSchool === "the-abacus-academy") cleanUdise = "08150803534";
+        else if (normSchool === "gr_academy") cleanUdise = "08150803535";
       }
-      var cleanUdise = String(udiseCode || "").trim().replace(/\D/g, "");
-      var cleanId = String(loginId || "").trim();
-      if (!cleanId) return null;
+      if (!normSchool && cleanUdise) {
+        normSchool = resolveHomeworkSchoolId(cleanUdise);
+      }
+      return {
+        udiseCode: cleanUdise,
+        schoolId: normSchool
+      };
+    }
 
-      // 1. Supabase REST query with strict School UDISE code / school_id isolation
+    function normalizeFetchedStudentRecord(acc, fallbackUdise) {
+      if (!acc) return null;
+      var normalized = Object.assign({}, acc);
+      if (normalized.school_id === "abacus") normalized.school_id = "the-abacus-academy";
+      if (normalized.school_id === "gr_academy") normalized.school_id = "gr-children-academy";
+      if (!normalized.udise_code && fallbackUdise) normalized.udise_code = fallbackUdise;
+      if (!normalized.udise_code && normalized.school_id) {
+        var resolved = resolveUdiseAndSchool(normalized.school_id);
+        if (resolved.udiseCode) normalized.udise_code = resolved.udiseCode;
+      }
+      if (!normalized.school_id && normalized.udise_code) {
+        normalized.school_id = (normalized.udise_code === "08150803535") ? "gr-children-academy" : "the-abacus-academy";
+      }
+      var freshClass = normalizeStudentClass(normalized.student_class || normalized.class_name || normalized.class, "Nursery");
+      normalized.student_class = freshClass;
+      normalized.class_name = freshClass;
+      normalized.class = freshClass;
+      normalized.login_id = String(normalized.login_id || normalized.student_id || normalized.admission_no || "").trim();
+      normalized.student_id = String(normalized.student_id || normalized.login_id || normalized.id || "").trim();
+      return normalized;
+    }
+
+    function doesStudentMatchSchool(acc, cleanUdise, normSchool) {
+      if (!acc) return false;
+      if (!cleanUdise && !normSchool) return true;
+      var accUdise = String(acc.udise_code || "").trim();
+      var accSchool = acc.school_id ? resolveHomeworkSchoolId(acc.school_id) : "";
+      if (cleanUdise && accUdise === cleanUdise) return true;
+      if (normSchool && accSchool === normSchool) return true;
+      if (cleanUdise === "08150803534" && (acc.school_id === "the-abacus-academy" || acc.school_id === "abacus" || !accUdise)) return true;
+      if (cleanUdise === "08150803535" && (acc.school_id === "gr-children-academy" || acc.school_id === "gr_academy")) return true;
+      return false;
+    }
+
+    async function fetchLatestStudentFromSupabase(udiseOrSchoolId, loginId, altStudentId) {
+      var scope = resolveUdiseAndSchool(udiseOrSchoolId);
+      var cleanUdise = scope.udiseCode;
+      var normSchool = scope.schoolId;
+      var candidateIds = [];
+      [loginId, altStudentId].forEach(function(v) {
+        var s = String(v || "").trim();
+        if (s && candidateIds.indexOf(s) === -1) candidateIds.push(s);
+      });
+      if (candidateIds.length === 0) return null;
+
       try {
-        var query = "/kids_students?login_id=ilike." + encodeURIComponent(cleanId);
-        if (cleanUdise) {
-          if (cleanUdise === "08150803534") {
-            query += "&or=(udise_code.eq." + encodeURIComponent(cleanUdise) + ",school_id.eq.the-abacus-academy,school_id.eq.abacus)";
-          } else if (cleanUdise === "08150803535") {
-            query += "&or=(udise_code.eq." + encodeURIComponent(cleanUdise) + ",school_id.eq.gr-children-academy,school_id.eq.gr_academy)";
-          } else {
+        for (var i = 0; i < candidateIds.length; i++) {
+          var cleanId = candidateIds[i];
+          var query = "/kids_students?login_id=ilike." + encodeURIComponent(cleanId);
+          if (cleanUdise === "08150803534" || normSchool === "the-abacus-academy") {
+            query += "&or=(udise_code.eq.08150803534,school_id.eq.the-abacus-academy,school_id.eq.abacus)";
+          } else if (cleanUdise === "08150803535" || normSchool === "gr_academy") {
+            query += "&or=(udise_code.eq.08150803535,school_id.eq.gr-children-academy,school_id.eq.gr_academy)";
+          } else if (cleanUdise && normSchool) {
+            query += "&or=(udise_code.eq." + encodeURIComponent(cleanUdise) + ",school_id.eq." + encodeURIComponent(normSchool) + ")";
+          } else if (cleanUdise) {
             query += "&udise_code=eq." + encodeURIComponent(cleanUdise);
+          } else if (normSchool) {
+            query += "&school_id=eq." + encodeURIComponent(normSchool);
           }
-        }
-        var res = await supabaseRest(query);
-        if (Array.isArray(res) && res.length > 0) {
-          var acc = res[0];
-          if (acc.school_id === "abacus") acc.school_id = "the-abacus-academy";
-          if (acc.school_id === "gr_academy") acc.school_id = "gr-children-academy";
-          if (!acc.udise_code && cleanUdise) acc.udise_code = cleanUdise;
-          updateLocalStudentAccount(cleanId, acc);
-          return acc;
-        }
 
-        // Secondary query by login_id directly if or filter didn't match (e.g. udise_code is null in DB)
-        var resIdOnly = await supabaseRest("/kids_students?login_id=ilike." + encodeURIComponent(cleanId));
-        if (Array.isArray(resIdOnly) && resIdOnly.length > 0) {
-          var matchedAcc = resIdOnly.find(function(a) {
-            var accUdise = String(a.udise_code || "").trim();
-            if (!cleanUdise) return true;
-            if (accUdise === cleanUdise) return true;
-            if (cleanUdise === "08150803534" && (a.school_id === "the-abacus-academy" || a.school_id === "abacus" || !accUdise)) return true;
-            if (cleanUdise === "08150803535" && (a.school_id === "gr-children-academy" || a.school_id === "gr_academy")) return true;
-            return false;
-          });
-          if (matchedAcc) {
-            if (matchedAcc.school_id === "abacus") matchedAcc.school_id = "the-abacus-academy";
-            if (matchedAcc.school_id === "gr_academy") matchedAcc.school_id = "gr-children-academy";
-            if (!matchedAcc.udise_code && cleanUdise) matchedAcc.udise_code = cleanUdise;
-            updateLocalStudentAccount(cleanId, matchedAcc);
-            return matchedAcc;
+          var res = await supabaseRest(query);
+          if (Array.isArray(res) && res.length > 0) {
+            var acc = normalizeFetchedStudentRecord(res[0], cleanUdise);
+            updateLocalStudentAccount(acc.login_id || cleanId, acc);
+            return acc;
+          }
+
+          // Secondary query by login_id directly if or filter didn't match (e.g. udise_code is null in DB)
+          var resIdOnly = await supabaseRest("/kids_students?login_id=ilike." + encodeURIComponent(cleanId));
+          if (Array.isArray(resIdOnly) && resIdOnly.length > 0) {
+            var matchedAcc = resIdOnly.find(function(a) {
+              return doesStudentMatchSchool(a, cleanUdise, normSchool);
+            });
+            if (matchedAcc) {
+              var normMatched = normalizeFetchedStudentRecord(matchedAcc, cleanUdise);
+              updateLocalStudentAccount(normMatched.login_id || cleanId, normMatched);
+              return normMatched;
+            }
+          }
+
+          // UUID primary-key fallback if login_id wasn't matched directly
+          if (typeof isValidUuid === "function" && isValidUuid(cleanId)) {
+            var resByUuid = await supabaseRest("/kids_students?id=eq." + encodeURIComponent(cleanId));
+            if (Array.isArray(resByUuid) && resByUuid.length > 0) {
+              var matchedByUuid = resByUuid.find(function(a) {
+                return doesStudentMatchSchool(a, cleanUdise, normSchool);
+              });
+              if (matchedByUuid) {
+                var normUuidAcc = normalizeFetchedStudentRecord(matchedByUuid, cleanUdise);
+                updateLocalStudentAccount(normUuidAcc.login_id || cleanId, normUuidAcc);
+                return normUuidAcc;
+              }
+            }
           }
         }
       } catch(e) {
         console.log("Supabase kids_students query note:", e.message || e);
       }
+      return null;
+    }
+
+    async function getStudentAccount(udiseCode, loginId) {
+      if (arguments.length === 1) {
+        loginId = udiseCode;
+        udiseCode = "";
+      }
+      var scope = resolveUdiseAndSchool(udiseCode);
+      var cleanUdise = scope.udiseCode;
+      var normSchool = scope.schoolId;
+      var cleanId = String(loginId || "").trim();
+      if (!cleanId) return null;
+
+      // 1. Always fetch latest record from Supabase REST first with strict School UDISE / school_id isolation
+      var remoteAcc = await fetchLatestStudentFromSupabase(udiseCode, cleanId);
+      if (remoteAcc) return remoteAcc;
 
       // 2. Local fallback matching BOTH udise_code AND login_id
       var accounts = getLocalStudentAccounts();
@@ -3832,14 +3939,9 @@
         var aMob = String(a.mobile || "").trim().toLowerCase();
         var targetId = cleanId.toLowerCase();
         var matchId = (aId === targetId || aStuId === targetId || aAdm === targetId || aMob === targetId);
-
-        var aUdise = String(a.udise_code || "").trim();
-        var matchUdise = (!cleanUdise || aUdise === cleanUdise ||
-                          (cleanUdise === "08150803534" && (a.school_id === "the-abacus-academy" || a.school_id === "abacus" || !aUdise)) ||
-                          (cleanUdise === "08150803535" && (a.school_id === "gr-children-academy" || a.school_id === "gr_academy")));
-        return matchId && matchUdise;
+        return matchId && doesStudentMatchSchool(a, cleanUdise, normSchool);
       });
-      return found || null;
+      return found ? normalizeFetchedStudentRecord(found, cleanUdise) : null;
     }
 
     // Default School Students (Empty for production, populated from Supabase)
@@ -4284,6 +4386,24 @@
       var key = String(topicObj.module_key || "").toLowerCase();
       var title = String(topicObj.title || "").toLowerCase();
       var sub = String(subject || "").toLowerCase();
+      if (key.indexOf("nursery_abc") === 0 || key === "nursery_phonics_sounds") return "nursery_abc";
+      if (key.indexOf("nursery_num") === 0) return "nursery_math";
+      if (key.indexOf("nursery_hindi") === 0) return "nursery_hindi";
+      if (key === "nursery_gk_quiz") return "nursery_gk";
+      if (key === "lkg_phonics_2letter" || key.indexOf("lkg_phonics_cvc_") === 0 || key === "lkg_vowels_practice") return "lkg_english";
+      if (key === "lkg_math_numbers") return "lkg_math_100";
+      if (key.indexOf("lkg_math") === 0) return "lkg_math";
+      if (key === "lkg_hindi_swar") return "lkg_hindi_swar";
+      if (key === "lkg_hindi_vyanjan") return "lkg_hindi_vyanjan";
+      if (key === "lkg_shabda_nirman") return "lkg_hindi_words";
+      if (key.indexOf("lkg_evs") === 0) return "lkg_evs";
+      if (key === "lkg_gk_quiz") return "lkg_gk";
+      if (key.indexOf("ukg_gram_") === 0) return "ukg_grammar";
+      if (key.indexOf("ukg_phonics_4let_") === 0) return "ukg_4let";
+      if (key === "ukg_eng_world_days") return "ukg_eng_world";
+      if (key === "ukg_math_addition" || key === "ukg_math_subtraction") return "ukg_math";
+      if (key.indexOf("ukg_evs_") === 0) return "ukg_evs";
+      if (key === "ukg_gk_quiz") return "ukg_gk";
 
       // Check UKG Hindi Separate Modules
       if (key === "ukg_hindi_bina_matra" || key.indexOf("bina_matra") !== -1 || title.indexOf("बिना मात्रा") !== -1 || title.indexOf("bina matra") !== -1) {
@@ -4321,6 +4441,24 @@
     }
 
     function getGranularTopicMaxQuestions(type, subKey) {
+      if (type === "nursery_abc") return 26;
+      if (type === "nursery_math") return 20;
+      if (type === "nursery_hindi") return 36;
+      if (type === "nursery_gk") return 50;
+      if (type === "lkg_english") return 25;
+      if (type === "lkg_math_100") return 50;
+      if (type === "lkg_math") return 20;
+      if (type === "lkg_hindi_swar") return 13;
+      if (type === "lkg_hindi_vyanjan") return 36;
+      if (type === "lkg_hindi_words") return 50;
+      if (type === "lkg_evs") return 20;
+      if (type === "lkg_gk") return 100;
+      if (type === "ukg_grammar") return 25;
+      if (type === "ukg_4let") return 20;
+      if (type === "ukg_eng_world") return 15;
+      if (type === "ukg_math") return 20;
+      if (type === "ukg_evs") return 20;
+      if (type === "ukg_gk") return 150;
       if (type === "hindi_bina_matra") return (typeof DATA_LKG_HINDI_WORDS !== "undefined" ? (DATA_LKG_HINDI_WORDS.words_2.length + DATA_LKG_HINDI_WORDS.words_3.length + DATA_LKG_HINDI_WORDS.words_4.length + DATA_LKG_HINDI_WORDS.words_5.length) : 100);
       if (type === "hindi_vilom") return (typeof DATA_HINDI_VILOM !== "undefined" ? DATA_HINDI_VILOM.length : 20);
       if (type === "hindi_paheli") return (typeof DATA_HINDI_PAHELI !== "undefined" ? DATA_HINDI_PAHELI.length : 15);
@@ -4574,21 +4712,27 @@
     async function refreshStudentHomeworkManual() {
       var btn = document.getElementById("btn-refresh-homework");
       if (btn) btn.innerHTML = "⏳ Refreshing...";
-      showToast("Fetching latest homework from Supabase...", "info");
-      var sCls = appSession.parentClass || (appSession.student && (appSession.student.student_class || appSession.student.class_name)) || "Nursery";
+      showToast("Fetching latest class & homework from Supabase...", "info");
+      if (appSession.student && (appSession.type === "parent" || appSession.role === "student")) {
+        try {
+          await refreshActiveStudentSessionFromSupabase({ rerender: false, skipHomeworkFetch: true });
+        } catch(e) {}
+      }
+      var sCls = normalizeStudentClass(appSession.parentClass || (appSession.student && (appSession.student.student_class || appSession.student.class_name || appSession.student.class)), "Nursery");
       var sSchool = (appSession.student && (appSession.student.udise_code || appSession.student.school_id)) || getActiveSchoolId();
       var fetchKey = resolveHomeworkSchoolId(sSchool) + "_" + normalizeAssignedClass(sCls);
       _studentHwFetchedMap[fetchKey] = true;
       try {
         var rows = await fetchStudentHomeworkFromSupabase(sCls, sSchool, false);
         if (Array.isArray(rows) && rows.length > 0) {
-          showToast("Loaded " + rows.length + " homework item(s)! 🚀", "success");
+          showToast("Loaded " + rows.length + " homework item(s) for " + sCls + "! 🚀", "success");
         } else {
           showToast("No homework found in Supabase for " + sCls, "info");
         }
       } catch(e) {
         showToast("Fetch failed: " + (e.message || e), "wrong");
       }
+      renderHeaderStatus();
       renderHome();
     }
 
@@ -4606,8 +4750,126 @@
       return getAllClassTeachers(schoolId);
     }
 
-    async function syncSubmissionsFromSupabase(schoolId) {
+    function getLocalCachedSchoolStudents(schoolId) {
       schoolId = schoolId || getActiveSchoolId();
+      var normSchool = resolveHomeworkSchoolId(schoolId);
+      var mem = DEFAULT_SCHOOL_STUDENTS[schoolId] || DEFAULT_SCHOOL_STUDENTS[normSchool] ||
+        (normSchool === "gr_academy" ? DEFAULT_SCHOOL_STUDENTS["gr-children-academy"] : null) ||
+        (normSchool === "the-abacus-academy" ? DEFAULT_SCHOOL_STUDENTS["abacus"] : null);
+      if (Array.isArray(mem) && mem.length > 0) return mem;
+      try {
+        var raw = localStorage.getItem("taa_kids_students_roster_" + normSchool);
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            DEFAULT_SCHOOL_STUDENTS[schoolId] = parsed;
+            DEFAULT_SCHOOL_STUDENTS[normSchool] = parsed;
+            if (normSchool === "gr_academy") DEFAULT_SCHOOL_STUDENTS["gr-children-academy"] = parsed;
+            return parsed;
+          }
+        }
+      } catch(e) {}
+      return Array.isArray(mem) ? mem : [];
+    }
+
+    function saveLocalCachedSchoolStudents(schoolId, mapped) {
+      var normSchool = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
+      DEFAULT_SCHOOL_STUDENTS[schoolId] = mapped;
+      DEFAULT_SCHOOL_STUDENTS[normSchool] = mapped;
+      if (normSchool === "gr_academy") {
+        DEFAULT_SCHOOL_STUDENTS["gr-children-academy"] = mapped;
+      } else if (normSchool === "the-abacus-academy") {
+        DEFAULT_SCHOOL_STUDENTS["abacus"] = mapped;
+      }
+      try {
+        localStorage.setItem("taa_kids_students_roster_" + normSchool, JSON.stringify(mapped));
+      } catch(e) {}
+    }
+
+    async function syncSchoolStudentsFromSupabase(schoolId) {
+      schoolId = schoolId || getActiveSchoolId();
+      var normSchool = resolveHomeworkSchoolId(schoolId);
+      try {
+        var query = "/kids_students?select=id,login_id,student_name,student_class,school_id,udise_code,points,stars,badges";
+        if (normSchool === "the-abacus-academy") {
+          query += "&or=(udise_code.eq.08150803534,school_id.eq.the-abacus-academy,school_id.eq.abacus)";
+        } else if (normSchool === "gr_academy") {
+          query += "&or=(udise_code.eq.08150803535,school_id.eq.gr-children-academy,school_id.eq.gr_academy)";
+        } else {
+          query += "&school_id=eq." + encodeURIComponent(schoolId);
+        }
+        var res = await supabaseRest(query);
+        if (Array.isArray(res)) {
+          var mapped = res.map(function(r) {
+            var normCls = normalizeStudentClass(r.student_class || r.class_name || r.class, "");
+            var stuSchool = (r.school_id === "abacus") ? "the-abacus-academy" :
+                            ((r.school_id === "gr_academy") ? "gr-children-academy" : (r.school_id || (normSchool === "gr_academy" ? "gr-children-academy" : "the-abacus-academy")));
+            return {
+              student_id: String(r.login_id || r.id || "").trim(),
+              db_id: String(r.id || "").trim(),
+              login_id: String(r.login_id || "").trim(),
+              admission_no: String(r.login_id || "").trim(),
+              student_name: r.student_name || "Student",
+              class_name: normCls,
+              student_class: normCls,
+              school_id: stuSchool,
+              udise_code: String(r.udise_code || (normSchool === "gr_academy" ? "08150803535" : (normSchool === "the-abacus-academy" ? "08150803534" : ""))).trim(),
+              total_points: Number(r.points) || 0,
+              points: Number(r.points) || 0,
+              stars: Number(r.stars) || 0,
+              badges: Array.isArray(r.badges) && r.badges.length > 0 ? r.badges : ["Welcome Explorer 🌟"]
+            };
+          });
+          saveLocalCachedSchoolStudents(schoolId, mapped);
+
+          // Overwrite local student accounts cache for this school so moved students never retain old class
+          try {
+            var cachedAccounts = getLocalStudentAccounts();
+            var otherSchoolAccounts = cachedAccounts.filter(function(a) {
+              var aSchool = (a.school_id || a.udise_code) ? resolveHomeworkSchoolId(a.school_id || a.udise_code) : "";
+              return aSchool && aSchool !== normSchool;
+            });
+            var prevByLogin = {};
+            cachedAccounts.forEach(function(a) {
+              var k = String(a.login_id || a.student_id || "").trim().toLowerCase();
+              if (k) prevByLogin[k] = a;
+            });
+            var refreshedSchoolAccounts = mapped.map(function(m) {
+              var prev = prevByLogin[String(m.login_id || m.student_id).toLowerCase()] || {};
+              return Object.assign({}, prev, m, {
+                class_name: m.class_name,
+                student_class: m.student_class,
+                class: m.class_name
+              });
+            });
+            localStorage.setItem("taa_student_accounts_cache", JSON.stringify(otherSchoolAccounts.concat(refreshedSchoolAccounts)));
+          } catch(e) {}
+
+          // If an active student session belongs to this school, sync its class immediately too
+          if (appSession.student && (appSession.type === "parent" || appSession.role === "student")) {
+            var activeStuSchool = resolveHomeworkSchoolId(appSession.student.school_id || appSession.student.udise_code || appSession.schoolId);
+            if (activeStuSchool === normSchool) {
+              var curLid = String(appSession.student.login_id || appSession.student.student_id || "").trim().toLowerCase();
+              var freshMatch = mapped.find(function(m) {
+                return String(m.login_id || m.student_id || "").trim().toLowerCase() === curLid;
+              });
+              if (freshMatch && freshMatch.student_class) {
+                applyFreshStudentSession(freshMatch, { rerender: false });
+              }
+            }
+          }
+
+          return mapped;
+        }
+      } catch (err) {
+        console.log("Supabase students roster sync note:", err.message || err);
+      }
+      return getLocalCachedSchoolStudents(schoolId);
+    }
+
+    async function syncSubmissionsFromSupabase(schoolId) {
+      schoolId = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
+      syncSchoolStudentsFromSupabase(schoolId).catch(function(){});
       try {
         var res = await supabaseRest("/kids_homework_submissions?school_id=eq." + encodeURIComponent(schoolId));
         if (Array.isArray(res)) {
@@ -4727,8 +4989,12 @@
 
     function getStudentsForClass(className, schoolId) {
       schoolId = schoolId || getActiveSchoolId();
-      var list = DEFAULT_SCHOOL_STUDENTS[schoolId] || DEFAULT_SCHOOL_STUDENTS["the-abacus-academy"];
-      return list.filter(function(s) { return s.class_name === className; });
+      var targetClass = normalizeStudentClass(className, "");
+      if (!targetClass) return [];
+      var list = getLocalCachedSchoolStudents(schoolId);
+      return list.filter(function(s) {
+        return normalizeStudentClass(s.class_name || s.student_class || s.class, "") === targetClass;
+      });
     }
 
     function getRosterForClass(className, schoolId) {
@@ -4737,7 +5003,7 @@
       var students = getStudentsForClass(className, schoolId);
 
       return students.map(function(s) {
-        var sub = hw ? getStudentHomeworkSubmission(s.student_id, hw.id, schoolId) : null;
+        var sub = hw ? (getStudentHomeworkSubmission(s.student_id, hw.id, schoolId) || (s.db_id ? getStudentHomeworkSubmission(s.db_id, hw.id, schoolId) : null)) : null;
         var completed = !!sub;
         return {
           student_id: s.student_id,
@@ -4830,13 +5096,17 @@
         try {
           appSession.student = JSON.parse(studentSession);
           var stuId = String(appSession.student.login_id || appSession.student.student_id || appSession.student.id || "default");
+          var restoredClass = normalizeStudentClass(appSession.student.student_class || appSession.student.class_name || appSession.student.class, "Nursery");
+          appSession.student.student_class = restoredClass;
+          appSession.student.class_name = restoredClass;
+          appSession.student.class = restoredClass;
           appSession.student.reward_counts = appSession.student.reward_counts || getStudentRewardCounts(stuId);
           appSession.type = "parent";
           appSession.role = "student";
-          appSession.parentClass = appSession.student.student_class || appSession.student.class_name || "Nursery";
+          appSession.parentClass = restoredClass;
           appState.stars = Math.floor(appSession.student.stars || appSession.student.points || appSession.student.total_points || 0);
           if (appSession.student.school_id) {
-            appSession.schoolId = appSession.student.school_id;
+            appSession.schoolId = resolveHomeworkSchoolId(appSession.student.school_id);
           }
           syncHeaderPointsUI(appSession.student.points);
           return "parent";
@@ -4845,6 +5115,126 @@
         }
       }
       return null;
+    }
+
+    function applyFreshStudentSession(freshAcc, options) {
+      options = options || {};
+      if (!freshAcc || !appSession.student) return null;
+      var curStu = appSession.student;
+      var prevClass = normalizeStudentClass(curStu.student_class || curStu.class_name || curStu.class, "Nursery");
+      var freshClass = normalizeStudentClass(freshAcc.student_class || freshAcc.class_name || freshAcc.class, prevClass || "Nursery");
+      var stuId = String(freshAcc.login_id || curStu.login_id || curStu.student_id || curStu.id || "default").trim();
+
+      var merged = Object.assign({}, curStu, freshAcc, {
+        login_id: String(freshAcc.login_id || curStu.login_id || stuId).trim(),
+        student_id: String(freshAcc.student_id || freshAcc.login_id || curStu.student_id || stuId).trim(),
+        student_class: freshClass,
+        class_name: freshClass,
+        class: freshClass
+      });
+      merged.reward_counts = merged.reward_counts || curStu.reward_counts || getStudentRewardCounts(stuId);
+
+      appSession.student = merged;
+      appSession.parentClass = freshClass;
+      if (merged.school_id || merged.udise_code) {
+        appSession.schoolId = resolveHomeworkSchoolId(merged.school_id || merged.udise_code);
+      }
+      appState.stars = Math.floor(merged.stars || merged.points || merged.total_points || 0);
+
+      try {
+        localStorage.setItem("taa_kids_student_session", JSON.stringify(merged));
+      } catch(e) {}
+      updateLocalStudentAccount(merged.login_id || stuId, merged);
+
+      // Keep in-memory & cached school roster aligned with updated class
+      var normSchool = resolveHomeworkSchoolId(merged.school_id || merged.udise_code || appSession.schoolId);
+      var roster = getLocalCachedSchoolStudents(normSchool);
+      if (Array.isArray(roster) && roster.length > 0) {
+        var stuLower = String(merged.login_id || merged.student_id).toLowerCase();
+        var updatedRoster = false;
+        roster.forEach(function(item) {
+          var itemLid = String(item.login_id || item.student_id || "").trim().toLowerCase();
+          if (itemLid && itemLid === stuLower) {
+            item.class_name = freshClass;
+            item.student_class = freshClass;
+            if (typeof merged.points === "number") {
+              item.total_points = merged.points;
+              item.points = merged.points;
+            }
+            updatedRoster = true;
+          }
+        });
+        if (updatedRoster) saveLocalCachedSchoolStudents(normSchool, roster);
+      }
+
+      if (prevClass !== freshClass) {
+        delete _studentHwFetchedMap[normSchool + "_" + prevClass];
+        delete _studentHwFetchedMap[normSchool + "_" + freshClass];
+      }
+
+      syncHeaderPointsUI(merged.points);
+      if (options.rerender !== false) {
+        renderHeaderStatus();
+        if (!appSession.focusedHomeworkQuiz && (appState.section === "home" || prevClass !== freshClass)) {
+          if (prevClass !== freshClass && appState.section !== "home") {
+            appState.section = "home";
+          }
+          renderHome();
+        }
+      }
+      return { prevClass: prevClass, freshClass: freshClass, student: merged };
+    }
+
+    var _studentSessionRefreshPromise = null;
+    async function refreshActiveStudentSessionFromSupabase(options) {
+      options = options || {};
+      if (!appSession.student || (appSession.type !== "parent" && appSession.role !== "student")) {
+        return null;
+      }
+      if (_studentSessionRefreshPromise) {
+        return _studentSessionRefreshPromise;
+      }
+      _studentSessionRefreshPromise = (async function() {
+        try {
+          var stu = appSession.student;
+          var loginId = String(stu.login_id || stu.student_id || stu.admission_no || "").trim();
+          var altId = String(stu.student_id || stu.admission_no || "").trim();
+          var schoolOrUdise = String(stu.udise_code || stu.school_id || appSession.schoolId || getActiveSchoolId() || "").trim();
+          if (!loginId && !altId) return null;
+
+          var freshAcc = await fetchLatestStudentFromSupabase(schoolOrUdise, loginId, altId);
+          if (!freshAcc) return null;
+
+          var applied = applyFreshStudentSession(freshAcc, { rerender: false });
+          var freshClass = applied ? applied.freshClass : normalizeStudentClass(freshAcc.student_class || freshAcc.class_name || freshAcc.class, "Nursery");
+          var sSchool = (applied && (applied.student.udise_code || applied.student.school_id)) || schoolOrUdise;
+
+          if (!options.skipHomeworkFetch) {
+            try {
+              var fetchKey = resolveHomeworkSchoolId(sSchool) + "_" + normalizeAssignedClass(freshClass);
+              _studentHwFetchedMap[fetchKey] = true;
+              await fetchStudentHomeworkFromSupabase(freshClass, sSchool, false);
+            } catch(e) {}
+          }
+
+          if (options.rerender !== false) {
+            renderHeaderStatus();
+            if (!appSession.focusedHomeworkQuiz && (appState.section === "home" || (applied && applied.prevClass !== applied.freshClass))) {
+              if (applied && applied.prevClass !== applied.freshClass && appState.section !== "home") {
+                appState.section = "home";
+              }
+              renderHome();
+            }
+          }
+          return applied ? applied.student : freshAcc;
+        } catch(e) {
+          console.log("Student session refresh note:", e.message || e);
+          return null;
+        } finally {
+          _studentSessionRefreshPromise = null;
+        }
+      })();
+      return _studentSessionRefreshPromise;
     }
 
     function renderHeaderStatus() {
@@ -5067,12 +5457,12 @@
       }
       appSession.subscription = sub;
 
-      // Success: Save student session
+      // Success: Save student session with fresh normalized class from Supabase
       account.udise_code = studentUdise;
-      var studentClass = normalizeAssignedClass(account.student_class || account.class_name);
-      if (studentClass === "ALL" || !studentClass) studentClass = "Nursery";
+      var studentClass = normalizeStudentClass(account.student_class || account.class_name || account.class, "Nursery");
       account.student_class = studentClass;
       account.class_name = studentClass;
+      account.class = studentClass;
 
       appSession.type = "parent";
       appSession.role = "student";
@@ -5094,9 +5484,12 @@
 
       localStorage.setItem("taa_kids_student_session", JSON.stringify(account));
       localStorage.setItem("taa_kids_parent_session", "active");
+      updateLocalStudentAccount(account.login_id || loginId, account);
 
       // Fresh homework sync from Supabase for student's class and school
       try {
+        var loginFetchKey = resolveHomeworkSchoolId(studentUdise || appSession.schoolId) + "_" + normalizeAssignedClass(studentClass);
+        _studentHwFetchedMap[loginFetchKey] = true;
         await fetchStudentHomeworkFromSupabase(studentClass, studentUdise || appSession.schoolId);
       } catch(e) {}
 
@@ -5142,7 +5535,10 @@
       }
       appSession.type = "parent";
       appSession.role = "student";
-      appSession.parentClass = appSession.student.student_class || appSession.student.class_name || targetClass || "Nursery";
+      var normCls = normalizeStudentClass(appSession.student.student_class || appSession.student.class_name || appSession.student.class || targetClass, "Nursery");
+      appSession.student.student_class = normCls;
+      appSession.student.class_name = normCls;
+      appSession.parentClass = normCls;
       appSession.parentTab = "homework";
       localStorage.setItem("taa_kids_parent_session", "active");
       playTone("fanfare");
@@ -5153,11 +5549,7 @@
       renderHeaderStatus();
       renderHome();
 
-      var sCls = appSession.parentClass;
-      var sSchool = (appSession.student && (appSession.student.udise_code || appSession.student.school_id)) || getActiveSchoolId();
-      fetchStudentHomeworkFromSupabase(sCls, sSchool).then(function() {
-        renderHome();
-      }).catch(function() {});
+      refreshActiveStudentSessionFromSupabase({ rerender: true }).catch(function() {});
 
       setTimeout(function() {
         var hub = document.getElementById("parent-student-hub");
@@ -6153,12 +6545,32 @@
       document.getElementById("filter-pills-bar").style.display = "none";
       renderHeaderStatus();
       renderTeacherPanelView();
+      var sid = getActiveSchoolId();
+      Promise.all([
+        syncSchoolStudentsFromSupabase(sid),
+        syncSubmissionsFromSupabase(sid)
+      ]).then(function() {
+        if (appState.section === "teacher" && appSession.type === "teacher") {
+          renderTeacherPanelView();
+        }
+      }).catch(function(){});
     }
 
     function switchTeacherDashboardTab(tab) {
       appSession.teacherTab = tab;
       playTone("pop");
       renderTeacherPanelView();
+      if (tab === "report" || tab === "ranking") {
+        var sid = getActiveSchoolId();
+        Promise.all([
+          syncSchoolStudentsFromSupabase(sid),
+          syncSubmissionsFromSupabase(sid)
+        ]).then(function() {
+          if (appSession.type === "teacher" && appSession.teacherTab === tab) {
+            renderTeacherPanelView();
+          }
+        }).catch(function(){});
+      }
     }
 
     function switchTeacherClass(cls) {
@@ -6170,6 +6582,17 @@
       appSession.teacherClass = cls;
       playTone("pop");
       renderTeacherPanelView();
+      if (appSession.teacherTab === "report" || appSession.teacherTab === "ranking") {
+        var sid = getActiveSchoolId();
+        Promise.all([
+          syncSchoolStudentsFromSupabase(sid),
+          syncSubmissionsFromSupabase(sid)
+        ]).then(function() {
+          if (appState.section === "teacher" && appSession.type === "teacher" && appSession.teacherClass === cls) {
+            renderTeacherPanelView();
+          }
+        }).catch(function(){});
+      }
     }
 
     function renderTeacherPanelView() {
@@ -6263,54 +6686,105 @@
         "English": {
           label: "📚 English / Phonics",
           topics: (cls === "UKG") ? [
-            { title: "English: 3-Letter CVC Phonics Words (A, E, I, O, U)", module_key: "ukg_phonics_cvc" },
-            { title: "Grammar: Use of Is / Am / Are Drill", module_key: "ukg_gram_is_am_are" },
-            { title: "Grammar: Use of This / That (Visual Arrow)", module_key: "ukg_gram_this_that" },
-            { title: "Grammar: Use of These / Those (Visual Arrow)", module_key: "ukg_gram_these_those" },
-            { title: "Grammar: Use of Has / Have Drill", module_key: "ukg_gram_has_have" },
-            { title: "Grammar: 28+ Opposite Words Drill", module_key: "ukg_gram_opposite_words" },
-            { title: "Grammar: 22+ Opposite Gender Pairs", module_key: "ukg_gram_opposite_gender" },
-            { title: "Grammar: Singular & Plural Nouns (s/es)", module_key: "ukg_gram_singular_plural" },
-            { title: "Grammar: Simple Prepositions (In, On, Under, Near)", module_key: "ukg_gram_prepositions" },
-            { title: "English: 4-Letter 'A' Words (STAR, CART, HAND)", module_key: "ukg_phonics_4let_a" },
-            { title: "English: 4-Letter 'E' Words (TREE, JEEP, BELL)", module_key: "ukg_phonics_4let_e" },
+            { title: "Phonics: 3-Letter CVC Revision (A, E, I, O, U)", module_key: "ukg_phonics_cvc" },
+            { title: "Phonics: 4-Letter 'A' Words (STAR, CART, HAND)", module_key: "ukg_phonics_4let_a" },
+            { title: "Phonics: 4-Letter 'E' Words (TREE, JEEP, BELL)", module_key: "ukg_phonics_4let_e" },
+            { title: "Grammar: Use of 'Is' & 'Am' Practice", module_key: "ukg_gram_is_am_are" },
+            { title: "Grammar: Use of 'Are' & Mixed Drill (Is / Am / Are)", module_key: "ukg_gram_is_am_are" },
+            { title: "Grammar: Use of 'This' (Near Objects)", module_key: "ukg_gram_this_that" },
+            { title: "Grammar: Use of 'That' & Mixed (This / That)", module_key: "ukg_gram_this_that" },
+            { title: "Grammar: Use of 'These' & 'Those' (Visual Arrow)", module_key: "ukg_gram_these_those" },
+            { title: "Grammar: Use of 'Has' & 'Have' Drill", module_key: "ukg_gram_has_have" },
+            { title: "Grammar: Opposite Words (Part 1: Q1-Q14)", module_key: "ukg_gram_opposite_words" },
+            { title: "Grammar: Opposite Words (Part 2: Q15-Q28)", module_key: "ukg_gram_opposite_words" },
+            { title: "Grammar: Opposite Gender Pairs (Part 1: Q1-Q11)", module_key: "ukg_gram_opposite_gender" },
+            { title: "Grammar: Opposite Gender Pairs (Part 2: Q12-Q22)", module_key: "ukg_gram_opposite_gender" },
+            { title: "Grammar: Singular & Plural Nouns (Adding -s)", module_key: "ukg_gram_singular_plural" },
+            { title: "Grammar: Singular & Plural Nouns (Adding -es)", module_key: "ukg_gram_singular_plural" },
+            { title: "Grammar: Prepositions (In & On)", module_key: "ukg_gram_prepositions" },
+            { title: "Grammar: Prepositions (Under, Near & Mixed Drill)", module_key: "ukg_gram_prepositions" },
             { title: "English World: Days of the Week Quiz", module_key: "ukg_eng_world_days" }
           ] : (cls === "LKG") ? [
-            { title: "English: 3-Letter CVC Phonics Words (A, E, I, O, U)", module_key: "lkg_phonics_cvc" },
-            { title: "2-Letter Phonic Words (AT, IN, ON, GO)", module_key: "lkg_phonics_2letter" },
-            { title: "3-Letter CVC Short 'a' (CAT, BAT, MAT)", module_key: "lkg_phonics_cvc_a" },
-            { title: "3-Letter CVC Short 'e' (PEN, BED, RED)", module_key: "lkg_phonics_cvc_e" },
-            { title: "3-Letter CVC Short 'i' (PIN, TIN, BIN)", module_key: "lkg_phonics_cvc_i" },
-            { title: "3-Letter CVC Short 'o' (POT, HOT, DOG)", module_key: "lkg_phonics_cvc_o" },
-            { title: "3-Letter CVC Short 'u' (SUN, CUP, BUG)", module_key: "lkg_phonics_cvc_u" },
-            { title: "Vowels & Consonants Phonics Rules", module_key: "lkg_vowels_practice" }
+            { title: "Vowels & Consonants: Identification & Rules", module_key: "lkg_vowels_practice" },
+            { title: "2-Letter Phonic Words: 'A' & 'E' Family (AT, AN, EN)", module_key: "lkg_phonics_2letter" },
+            { title: "2-Letter Phonic Words: 'I', 'O' & 'U' Family (IN, ON, UP)", module_key: "lkg_phonics_2letter" },
+            { title: "2-Letter Phonic Words: Full Revision Quiz", module_key: "lkg_phonics_2letter" },
+            { title: "3-Letter CVC Short 'a': -AT & -AN Words (CAT, BAT, FAN)", module_key: "lkg_phonics_cvc_a" },
+            { title: "3-Letter CVC Short 'a': -AP, -AM & -AG Words", module_key: "lkg_phonics_cvc_a" },
+            { title: "3-Letter CVC Short 'e': -EN, -ED & -ET Words (PEN, BED, NET)", module_key: "lkg_phonics_cvc_e" },
+            { title: "3-Letter CVC Short 'e': -EG & Mixed Short 'e' Words", module_key: "lkg_phonics_cvc_e" },
+            { title: "3-Letter CVC Short 'i': -IN, -IT & -IP Words (PIN, SIT, LIP)", module_key: "lkg_phonics_cvc_i" },
+            { title: "3-Letter CVC Short 'i': -IG & Mixed Short 'i' Words", module_key: "lkg_phonics_cvc_i" },
+            { title: "3-Letter CVC Short 'o': -OT, -OP & -OG Words (POT, TOP, DOG)", module_key: "lkg_phonics_cvc_o" },
+            { title: "3-Letter CVC Short 'o': -OX & Mixed Short 'o' Words", module_key: "lkg_phonics_cvc_o" },
+            { title: "3-Letter CVC Short 'u': -UN, -UG & -UP Words (SUN, BUG, CUP)", module_key: "lkg_phonics_cvc_u" },
+            { title: "3-Letter CVC Short 'u': -UT, -UB & Mixed Short 'u' Words", module_key: "lkg_phonics_cvc_u" },
+            { title: "English: 3-Letter CVC Phonics Words (All Vowels A, E, I, O, U)", module_key: "lkg_phonics_cvc" }
           ] : [
-            { title: "Initial Phonic Sound Match", module_key: "nursery_phonics_sounds" },
-            { title: "Match Letter with Picture (A-Z)", module_key: "nursery_abc_match_pic" },
-            { title: "Capital to Small Letter Match", module_key: "nursery_abc_match_small" },
-            { title: "Missing Letters (A-Z) Quiz", module_key: "nursery_abc_missing_letters" },
-            { title: "Choose Correct Letter Quiz", module_key: "nursery_abc_choose_letter" },
+            { title: "English Alphabet: A to D (Picture Match)", module_key: "nursery_abc_match_pic" },
+            { title: "English Alphabet: A to F (Revision & Match)", module_key: "nursery_abc_match_pic" },
+            { title: "English Alphabet: E to H (Picture Match)", module_key: "nursery_abc_match_pic" },
+            { title: "English Alphabet: I to L (Picture Match)", module_key: "nursery_abc_match_pic" },
+            { title: "English Alphabet: M to P (Picture Match)", module_key: "nursery_abc_match_pic" },
+            { title: "English Alphabet: Q to T (Picture Match)", module_key: "nursery_abc_match_pic" },
+            { title: "English Alphabet: U to Z (Picture Match)", module_key: "nursery_abc_match_pic" },
+            { title: "English Alphabet: A to M (Choose Correct Letter)", module_key: "nursery_abc_choose_letter" },
+            { title: "English Alphabet: N to Z (Choose Correct Letter)", module_key: "nursery_abc_choose_letter" },
+            { title: "Initial Phonic Sound Match (A-Z)", module_key: "nursery_phonics_sounds" },
+            { title: "Match Letter with Picture (Full A-Z)", module_key: "nursery_abc_match_pic" },
+            { title: "Capital to Small Letter Match (A-Z)", module_key: "nursery_abc_match_small" },
+            { title: "Missing Letters Quiz (A-M & N-Z)", module_key: "nursery_abc_missing_letters" },
+            { title: "Choose Correct Letter Quiz (Full A-Z)", module_key: "nursery_abc_choose_letter" },
             { title: "Write A-Z in Correct Order", module_key: "nursery_abc_order_az" }
           ]
         },
         "Mathematics": {
           label: "🔢 Maths / Numbers",
           topics: (cls === "UKG") ? [
-            { title: "Addition Fun (1-10 Quiz)", module_key: "ukg_math_addition" },
-            { title: "Subtraction Fun (1-10 Quiz)", module_key: "ukg_math_subtraction" },
-            { title: "Ascending & Descending Order (1-50)", module_key: "" },
-            { title: "Number Names (1 to 50)", module_key: "" },
-            { title: "Skip Counting by 2s and 5s", module_key: "" }
+            { title: "Addition: Single-Digit (1 to 5) Practice", module_key: "ukg_math_addition" },
+            { title: "Addition: Single-Digit (1 to 10) Quiz", module_key: "ukg_math_addition" },
+            { title: "Addition: Picture & Number Bonds Revision", module_key: "ukg_math_addition" },
+            { title: "Subtraction: Single-Digit (1 to 5) Practice", module_key: "ukg_math_subtraction" },
+            { title: "Subtraction: Single-Digit (1 to 10) Quiz", module_key: "ukg_math_subtraction" },
+            { title: "Subtraction: Take Away & Number Line Drill", module_key: "ukg_math_subtraction" },
+            { title: "Number Names: 1 to 20 Revision", module_key: "" },
+            { title: "Number Names: 21 to 35 Practice", module_key: "" },
+            { title: "Number Names: 36 to 50 Practice", module_key: "" },
+            { title: "Ascending Order (Smallest to Biggest: 1-25)", module_key: "" },
+            { title: "Ascending Order (Smallest to Biggest: 26-50)", module_key: "" },
+            { title: "Descending Order (Biggest to Smallest: 1-25)", module_key: "" },
+            { title: "Descending Order (Biggest to Smallest: 26-50)", module_key: "" },
+            { title: "Skip Counting by 2s (2, 4, 6... 50)", module_key: "" },
+            { title: "Skip Counting by 5s & 10s (5, 10, 15... 100)", module_key: "" }
           ] : (cls === "LKG") ? [
-            { title: "Numbers 1-100 & Before/After Drill", module_key: "lkg_math_numbers" },
-            { title: "Number Names (ONE to TWENTY)", module_key: "lkg_math_names" },
-            { title: "More or Less Comparison Drill", module_key: "lkg_math_moreless" },
-            { title: "Before & After Numbers Practice", module_key: "lkg_math_before_after" }
+            { title: "Numbers 1 to 20: Counting & Recognition", module_key: "lkg_math_numbers" },
+            { title: "Numbers 21 to 40: Counting & Recognition", module_key: "lkg_math_numbers" },
+            { title: "Numbers 41 to 60: Counting & Recognition", module_key: "lkg_math_numbers" },
+            { title: "Numbers 61 to 80: Counting & Recognition", module_key: "lkg_math_numbers" },
+            { title: "Numbers 81 to 100: Counting & Recognition", module_key: "lkg_math_numbers" },
+            { title: "Numbers 1 to 100 Full Revision Drill", module_key: "lkg_math_numbers" },
+            { title: "Number Names: 1 to 5 (ONE to FIVE)", module_key: "lkg_math_names" },
+            { title: "Number Names: 6 to 10 (SIX to TEN)", module_key: "lkg_math_names" },
+            { title: "Number Names: 1 to 10 Revision", module_key: "lkg_math_names" },
+            { title: "Number Names: 11 to 15 (ELEVEN to FIFTEEN)", module_key: "lkg_math_names" },
+            { title: "Number Names: 16 to 20 (SIXTEEN to TWENTY)", module_key: "lkg_math_names" },
+            { title: "Number Names: 1 to 20 Full Quiz", module_key: "lkg_math_names" },
+            { title: "Before Numbers (1 to 50) Practice", module_key: "lkg_math_before_after" },
+            { title: "After Numbers (1 to 50) Practice", module_key: "lkg_math_before_after" },
+            { title: "Before & After Numbers (1 to 100) Drill", module_key: "lkg_math_before_after" },
+            { title: "Pre-Math: More vs Less Comparison Drill", module_key: "lkg_math_moreless" }
           ] : [
-            { title: "Count & Tap (1-10) Quiz", module_key: "nursery_num_count_tap_10" },
-            { title: "Count & Tap (11-20) Quiz", module_key: "nursery_num_count_tap_20" },
-            { title: "Counting 1-50 Numbers Chart", module_key: "nursery_num_count_50" },
+            { title: "Numbers 1 to 5: Count & Tap Practice", module_key: "nursery_num_count_tap_10" },
+            { title: "Numbers 6 to 10: Count & Tap Practice", module_key: "nursery_num_count_tap_10" },
+            { title: "Count & Tap (1-10) Full Quiz", module_key: "nursery_num_count_tap_10" },
+            { title: "Numbers 11 to 15: Count & Tap Practice", module_key: "nursery_num_count_tap_20" },
+            { title: "Numbers 16 to 20: Count & Tap Practice", module_key: "nursery_num_count_tap_20" },
+            { title: "Count & Tap (11-20) Full Quiz", module_key: "nursery_num_count_tap_20" },
+            { title: "Counting 1 to 20 Numbers Chart", module_key: "nursery_num_count_50" },
+            { title: "Counting 21 to 50 Numbers Chart", module_key: "nursery_num_count_50" },
+            { title: "After Numbers (1-10) Practice", module_key: "nursery_num_after" },
             { title: "After Numbers (1-20) Quiz", module_key: "nursery_num_after" },
+            { title: "Before Numbers (1-10) Practice", module_key: "nursery_num_before" },
             { title: "Before Numbers (1-20) Quiz", module_key: "nursery_num_before" },
             { title: "Pre-Math Big vs Small Comparison", module_key: "nursery_num_compare" },
             { title: "Shapes & Real Objects Quiz", module_key: "nursery_num_shapes" },
@@ -6320,39 +6794,77 @@
         "Hindi": {
           label: "🪔 Hindi / हिंदी",
           topics: (cls === "UKG") ? [
-            { title: "Hindi Bina-Matra: 🔤 बिना मात्रा वाले शब्द (2, 3, 4 अक्षर)", module_key: "ukg_hindi_bina_matra" },
-            { title: "Hindi Vilom: 🔄 उल्टा-सीधा खेल (विलोम शब्द / Opposites)", module_key: "ukg_hindi_vilom" },
-            { title: "Hindi Paheli: 🤔 बूझो तो जानें! (Hindi Riddles)", module_key: "ukg_hindi_paheli" },
-            { title: "Hindi Railgadi: 🚂 अक्षर रेलगाड़ी (शब्द बनाओ Puzzle)", module_key: "ukg_hindi_railgadi" },
-            { title: "Hindi Ek-Anek: 🔢 एक – अनेक (One & Many)", module_key: "ukg_hindi_ekanek" },
-            { title: "Hindi Vakya: 📖 चित्र देखो, वाक्य चुनो (Picture Sentences)", module_key: "ukg_hindi_vakya" },
-            { title: "Matra Quiz (ा, ि, ी, ु, ू)", module_key: "ukg_hindi_matra" },
-            { title: "3 व 4 अक्षर मात्रा शब्द पठन", module_key: "" },
-            { title: "चित्र देखकर वाक्य पूरा करो", module_key: "" }
+            { title: "Hindi Bina-Matra: 2 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0936\u092c\u094d\u0926 (2-Letter Words)", module_key: "ukg_hindi_bina_matra" },
+            { title: "Hindi Bina-Matra: 3 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0936\u092c\u094d\u0926 (3-Letter Words)", module_key: "ukg_hindi_bina_matra" },
+            { title: "Hindi Bina-Matra: 4 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0936\u092c\u094d\u0926 (4-Letter Words)", module_key: "ukg_hindi_bina_matra" },
+            { title: "Hindi Bina-Matra: \u0938\u0902\u092a\u0942\u0930\u094d\u0923 \u0905\u092d\u094d\u092f\u093e\u0938 (2, 3, 4 \u0905\u0915\u094d\u0937\u0930)", module_key: "ukg_hindi_bina_matra" },
+            { title: "Matra Drill: \u0906 (\u093e), \u0907 (\u093f) \u0935 \u0908 (\u0940) \u0915\u0940 \u092e\u093e\u0924\u094d\u0930\u093e", module_key: "ukg_hindi_matra" },
+            { title: "Matra Drill: \u0909 (\u0941) \u0935 \u090a (\u0942) \u0915\u0940 \u092e\u093e\u0924\u094d\u0930\u093e", module_key: "ukg_hindi_matra" },
+            { title: "Matra Drill: \u090f (\u0947) \u0935 \u0910 (\u0948) \u0915\u0940 \u092e\u093e\u0924\u094d\u0930\u093e", module_key: "ukg_hindi_matra" },
+            { title: "Matra Drill: \u0913 (\u094b), \u0914 (\u094c) \u0935 \u0905\u0902 (\u0902) \u0915\u0940 \u092e\u093e\u0924\u094d\u0930\u093e", module_key: "ukg_hindi_matra" },
+            { title: "Matra Quiz: \u0938\u092d\u0940 \u092e\u093e\u0924\u094d\u0930\u093e\u090f\u0902 (All Matras Mixed)", module_key: "ukg_hindi_matra" },
+            { title: "Hindi Vilom: \u0909\u0932\u094d\u091f\u093e-\u0938\u0940\u0927\u093e \u0916\u0947\u0932 (\u0935\u093f\u0932\u094b\u092e \u0936\u092c\u094d\u0926 / Opposites)", module_key: "ukg_hindi_vilom" },
+            { title: "Hindi Paheli: \u092c\u0942\u091d\u094b \u0924\u094b \u091c\u093e\u0928\u0947\u0902! (Hindi Riddles)", module_key: "ukg_hindi_paheli" },
+            { title: "Hindi Railgadi: \u0905\u0915\u094d\u0937\u0930 \u0930\u0947\u0932\u0917\u093e\u0921\u093c\u0940 (\u0936\u092c\u094d\u0926 \u092c\u0928\u093e\u0913 Puzzle)", module_key: "ukg_hindi_railgadi" },
+            { title: "Hindi Ek-Anek: \u090f\u0915 \u2013 \u0905\u0928\u0947\u0915 (One & Many)", module_key: "ukg_hindi_ekanek" },
+            { title: "Hindi Vakya: \u091a\u093f\u0924\u094d\u0930 \u0926\u0947\u0916\u094b, \u0935\u093e\u0915\u094d\u092f \u091a\u0941\u0928\u094b (Picture Sentences)", module_key: "ukg_hindi_vakya" },
+            { title: "3 \u0935 4 \u0905\u0915\u094d\u0937\u0930 \u092e\u093e\u0924\u094d\u0930\u093e \u0936\u092c\u094d\u0926 \u092a\u0920\u0928", module_key: "" },
+            { title: "\u091a\u093f\u0924\u094d\u0930 \u0926\u0947\u0916\u0915\u0930 \u0935\u093e\u0915\u094d\u092f \u092a\u0942\u0930\u093e \u0915\u0930\u094b", module_key: "" }
           ] : (cls === "LKG") ? [
-            { title: "स्वर अ-अः अभ्यास (Picture Quiz)", module_key: "lkg_hindi_swar" },
-            { title: "क-ज्ञ Vyanjan Picture Quiz", module_key: "lkg_hindi_vyanjan" },
-            { title: "2 व 3 अक्षर बिना मात्रा शब्द निर्माण", module_key: "lkg_shabda_nirman" }
+            { title: "\u0938\u094d\u0935\u0930 \u0905\u092d\u094d\u092f\u093e\u0938: \u0905 \u0938\u0947 \u090a (\u091a\u093f\u0924\u094d\u0930 \u092a\u0939\u091a\u093e\u0928)", module_key: "lkg_hindi_swar" },
+            { title: "\u0938\u094d\u0935\u0930 \u0905\u092d\u094d\u092f\u093e\u0938: \u090f \u0938\u0947 \u0905\u0903 (\u091a\u093f\u0924\u094d\u0930 \u092a\u0939\u091a\u093e\u0928)", module_key: "lkg_hindi_swar" },
+            { title: "\u0938\u094d\u0935\u0930 \u0905-\u0905\u0903 \u0938\u0902\u092a\u0942\u0930\u094d\u0923 \u0905\u092d\u094d\u092f\u093e\u0938 (Picture Quiz)", module_key: "lkg_hindi_swar" },
+            { title: "\u0935\u094d\u092f\u0902\u091c\u0928 \u0905\u092d\u094d\u092f\u093e\u0938: \u0915 \u0938\u0947 \u091e (\u0915-\u0935\u0930\u094d\u0917 \u0935 \u091a-\u0935\u0930\u094d\u0917)", module_key: "lkg_hindi_vyanjan" },
+            { title: "\u0935\u094d\u092f\u0902\u091c\u0928 \u0905\u092d\u094d\u092f\u093e\u0938: \u091f \u0938\u0947 \u0928 (\u091f-\u0935\u0930\u094d\u0917 \u0935 \u0924-\u0935\u0930\u094d\u0917)", module_key: "lkg_hindi_vyanjan" },
+            { title: "\u0935\u094d\u092f\u0902\u091c\u0928 \u0905\u092d\u094d\u092f\u093e\u0938: \u092a \u0938\u0947 \u092e (\u092a-\u0935\u0930\u094d\u0917)", module_key: "lkg_hindi_vyanjan" },
+            { title: "\u0935\u094d\u092f\u0902\u091c\u0928 \u0905\u092d\u094d\u092f\u093e\u0938: \u092f \u0938\u0947 \u091c\u094d\u091e (\u0905\u0902\u0924\u093f\u092e \u0935\u0930\u094d\u0917)", module_key: "lkg_hindi_vyanjan" },
+            { title: "\u0915-\u091c\u094d\u091e \u0938\u0902\u092a\u0942\u0930\u094d\u0923 Vyanjan Picture Quiz", module_key: "lkg_hindi_vyanjan" },
+            { title: "\u092c\u093f\u0928\u093e \u092e\u093e\u0924\u094d\u0930\u093e: 2 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0938\u0930\u0932 \u0936\u092c\u094d\u0926 (\u0928\u0932, \u0918\u0930, \u092c\u0938)", module_key: "lkg_shabda_nirman" },
+            { title: "\u092c\u093f\u0928\u093e \u092e\u093e\u0924\u094d\u0930\u093e: 2 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0928\u090f \u0936\u092c\u094d\u0926 (\u092b\u0932, \u0939\u0932, \u091c\u0917)", module_key: "lkg_shabda_nirman" },
+            { title: "\u092c\u093f\u0928\u093e \u092e\u093e\u0924\u094d\u0930\u093e: 3 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0936\u092c\u094d\u0926 (\u0915\u092e\u0932, \u092e\u091f\u0930, \u0938\u0921\u093c\u0915)", module_key: "lkg_shabda_nirman" },
+            { title: "\u092c\u093f\u0928\u093e \u092e\u093e\u0924\u094d\u0930\u093e: 3 \u0905\u0915\u094d\u0937\u0930 \u0935\u093e\u0932\u0947 \u0928\u090f \u0936\u092c\u094d\u0926 (\u0915\u0932\u0936, \u092c\u091f\u0928, \u092e\u0939\u0932)", module_key: "lkg_shabda_nirman" },
+            { title: "2 \u0935 3 \u0905\u0915\u094d\u0937\u0930 \u092c\u093f\u0928\u093e \u092e\u093e\u0924\u094d\u0930\u093e \u0936\u092c\u094d\u0926 \u0928\u093f\u0930\u094d\u092e\u093e\u0923 (Full Drill)", module_key: "lkg_shabda_nirman" }
           ] : [
-            { title: "स्वर व व्यंजन सीखें (अ-अः & क-ज्ञ)", module_key: "nursery_hindi_learn_all" },
-            { title: "चित्र पहचान कर सही अक्षर मिलाओ", module_key: "nursery_hindi_match_pic" },
-            { title: "बाद वाला अक्षर बताओ (After Letter)", module_key: "nursery_hindi_after" },
-            { title: "पहले वाला अक्षर बताओ (Before Letter)", module_key: "nursery_hindi_before" },
-            { title: "खाली स्थान भरो (Missing Hindi Letters)", module_key: "nursery_hindi_missing" }
+            { title: "Swar: \u0905 \u0938\u0947 \u090a (\u0938\u094d\u0935\u0930 \u092a\u0939\u091a\u093e\u0928)", module_key: "nursery_hindi_learn_all" },
+            { title: "Swar: \u090f \u0938\u0947 \u0905\u0903 (\u0938\u094d\u0935\u0930 \u092a\u0939\u091a\u093e\u0928)", module_key: "nursery_hindi_learn_all" },
+            { title: "Vyanjan: \u0915 \u0938\u0947 \u0919 (\u0915-\u0935\u0930\u094d\u0917)", module_key: "nursery_hindi_learn_all" },
+            { title: "Vyanjan: \u091a \u0938\u0947 \u091e (\u091a-\u0935\u0930\u094d\u0917)", module_key: "nursery_hindi_learn_all" },
+            { title: "Vyanjan: \u091f \u0938\u0947 \u0923 (\u091f-\u0935\u0930\u094d\u0917)", module_key: "nursery_hindi_learn_all" },
+            { title: "Vyanjan: \u0924 \u0938\u0947 \u0928 (\u0924-\u0935\u0930\u094d\u0917)", module_key: "nursery_hindi_learn_all" },
+            { title: "Vyanjan: \u092a \u0938\u0947 \u092e (\u092a-\u0935\u0930\u094d\u0917)", module_key: "nursery_hindi_learn_all" },
+            { title: "Vyanjan: \u092f \u0938\u0947 \u091c\u094d\u091e (\u0905\u0902\u0924\u093f\u092e \u0935\u0930\u094d\u0917)", module_key: "nursery_hindi_learn_all" },
+            { title: "\u0938\u094d\u0935\u0930 \u0935 \u0935\u094d\u092f\u0902\u091c\u0928 \u0938\u0940\u0916\u0947\u0902 (\u0905-\u0905\u0903 & \u0915-\u091c\u094d\u091e)", module_key: "nursery_hindi_learn_all" },
+            { title: "\u091a\u093f\u0924\u094d\u0930 \u092a\u0939\u091a\u093e\u0928 \u0915\u0930 \u0938\u0939\u0940 \u0905\u0915\u094d\u0937\u0930 \u092e\u093f\u0932\u093e\u0913", module_key: "nursery_hindi_match_pic" },
+            { title: "\u092c\u093e\u0926 \u0935\u093e\u0932\u093e \u0905\u0915\u094d\u0937\u0930 \u092c\u0924\u093e\u0913 (After Letter)", module_key: "nursery_hindi_after" },
+            { title: "\u092a\u0939\u0932\u0947 \u0935\u093e\u0932\u093e \u0905\u0915\u094d\u0937\u0930 \u092c\u0924\u093e\u0913 (Before Letter)", module_key: "nursery_hindi_before" },
+            { title: "\u0916\u093e\u0932\u0940 \u0938\u094d\u0925\u093e\u0928 \u092d\u0930\u094b (Missing Hindi Letters)", module_key: "nursery_hindi_missing" }
           ]
         },
         "EVS / GK": {
           label: "🌍 EVS / GK",
           topics: (cls === "UKG") ? [
-            { title: "EVS: Community Helpers (Doctor, Teacher, Police)", module_key: "ukg_evs_helpers" },
-            { title: "EVS: Means of Transport (Land, Water, Air)", module_key: "ukg_evs_transport" },
-            { title: "GK: UKG General Knowledge Challenge (150 Qs)", module_key: "ukg_gk_quiz" },
-            { title: "EVS: Living Things vs Non-Living Things", module_key: "" }
+            { title: "EVS: Community Helpers (Doctor, Nurse, Teacher)", module_key: "ukg_evs_helpers" },
+            { title: "EVS: Community Helpers (Police, Postman, Fireman)", module_key: "ukg_evs_helpers" },
+            { title: "EVS: Community Helpers Full Quiz", module_key: "ukg_evs_helpers" },
+            { title: "EVS: Land Transport (Car, Bus, Train, Bicycle)", module_key: "ukg_evs_transport" },
+            { title: "EVS: Water & Air Transport (Ship, Boat, Aeroplane)", module_key: "ukg_evs_transport" },
+            { title: "EVS: Means of Transport Full Quiz", module_key: "ukg_evs_transport" },
+            { title: "EVS: Living Things vs Non-Living Things", module_key: "" },
+            { title: "EVS: Seasons & Weather (Summer, Winter, Rainy)", module_key: "" },
+            { title: "EVS: Plants & Parts of a Plant", module_key: "" },
+            { title: "EVS: Good Habits & Traffic Safety Rules", module_key: "" },
+            { title: "GK: UKG General Knowledge Set 1 (Q1-Q75)", module_key: "ukg_gk_quiz" },
+            { title: "GK: UKG General Knowledge Set 2 (Q76-Q150)", module_key: "ukg_gk_quiz" }
           ] : (cls === "LKG") ? [
-            { title: "EVS: Domestic vs Wild Animals Quiz", module_key: "lkg_evs_animals" },
-            { title: "EVS: My Body & Five Senses Quiz", module_key: "lkg_evs_body" },
-            { title: "EVS: Fruits & Vegetables Identification", module_key: "lkg_evs_fruits" },
-            { title: "EVS: Colors & Shapes Quiz", module_key: "lkg_evs_colors" },
+            { title: "EVS: Domestic & Farm Animals", module_key: "lkg_evs_animals" },
+            { title: "EVS: Wild & Jungle Animals", module_key: "lkg_evs_animals" },
+            { title: "EVS: Domestic vs Wild Animals Full Quiz", module_key: "lkg_evs_animals" },
+            { title: "EVS: My Body Parts Identification", module_key: "lkg_evs_body" },
+            { title: "EVS: Five Senses & Uses", module_key: "lkg_evs_body" },
+            { title: "EVS: Common Fruits Identification", module_key: "lkg_evs_fruits" },
+            { title: "EVS: Common Vegetables Identification", module_key: "lkg_evs_fruits" },
+            { title: "EVS: Primary & Secondary Colors", module_key: "lkg_evs_colors" },
+            { title: "EVS: Basic Shapes Around Us", module_key: "lkg_evs_colors" },
             { title: "GK: LKG General Knowledge Challenge (100 Qs)", module_key: "lkg_gk_quiz" }
           ] : [
             { title: "GK: Nursery General Knowledge Challenge (50 Qs)", module_key: "nursery_gk_quiz" },
@@ -6641,7 +7153,7 @@
       var teacherMobile = teacher.teacher_mobile || teacher.mobile || "";
 
       var targetMod = getCurriculumModulesForClass(normalizedClass).find(function(m) { return m.key === moduleKey; });
-      var attachmentGameId = targetMod ? ("game:" + targetMod.section + ":" + targetMod.tab) : (moduleKey ? ("game:" + moduleKey) : null);
+      var attachmentGameId = moduleKey ? ("game:" + moduleKey) : (targetMod ? ("game:" + targetMod.section + ":" + targetMod.tab) : null);
 
       var gContainer = document.getElementById("teacher-hw-granular-container");
       var isGranular = gContainer && gContainer.style.display !== "none";
@@ -6664,8 +7176,13 @@
         }
         var gInfo = (typeof getGranularHomeworkInfo === "function") ? getGranularHomeworkInfo(attachmentGameId) : null;
         if (gInfo && gInfo.label) {
-          title = subject + ": " + gInfo.label;
-          instructions = "Practice " + gInfo.label + " (" + (toVal - fromVal + 1) + " Qs). Complete the quiz to earn stars!";
+          if (gInfo.subName) {
+            title = subject + ": " + gInfo.label;
+            instructions = "Practice " + gInfo.label + " (" + (toVal - fromVal + 1) + " Qs). Complete the quiz to earn stars!";
+          } else if (gInfo.rangeText) {
+            title = chosenTopic.title + " (" + gInfo.rangeText + ")";
+            instructions = "Practice " + chosenTopic.title + " (" + gInfo.rangeText + " - " + (toVal - fromVal + 1) + " Qs). Complete the quiz to earn stars!";
+          }
         }
       }
 
@@ -6903,8 +7420,15 @@
       document.getElementById("filter-pills-bar").style.display = "none";
       renderHeaderStatus();
       renderPrincipalPanelView();
-      syncUdiseAccountsFromSupabase().then(function() {
-        if (appState.section === "principal" && appSession.principalTab === "teachers") {
+      autoSyncGrStudentsFromErp();
+      var sid = getActiveSchoolId();
+      Promise.all([
+        syncUdiseAccountsFromSupabase().catch(function(){}),
+        syncSchoolStudentsFromSupabase(sid).catch(function(){}),
+        syncHomeworkFromSupabase(sid).catch(function(){}),
+        syncSubmissionsFromSupabase(sid).catch(function(){})
+      ]).then(function() {
+        if (appState.section === "principal" && appSession.type === "principal") {
           renderPrincipalPanelView();
         }
       });
@@ -6914,6 +7438,84 @@
       appSession.principalTab = tab;
       playTone("pop");
       renderPrincipalPanelView();
+      if (tab === "homework" || tab === "summary") {
+        var sid = getActiveSchoolId();
+        var normSid = (typeof resolveHomeworkSchoolId === "function") ? resolveHomeworkSchoolId(sid) : sid;
+        var hwPromise = supabaseRest("/kids_homework?school_id=eq." + encodeURIComponent(normSid) + "&order=created_at.desc")
+          .then(function(res) {
+            if (Array.isArray(res)) {
+              saveAllHomeworkList(sid, res);
+              if (normSid !== sid) saveAllHomeworkList(normSid, res);
+            }
+          }).catch(function(){});
+        Promise.all([
+          hwPromise,
+          (typeof syncSchoolStudentsFromSupabase === "function") ? syncSchoolStudentsFromSupabase(sid).catch(function(){}) : Promise.resolve(),
+          (typeof syncSubmissionsFromSupabase === "function") ? syncSubmissionsFromSupabase(sid).catch(function(){}) : Promise.resolve()
+        ]).then(function() {
+          if (appSession.type === "principal" && appSession.principalTab === tab) {
+            renderPrincipalPanelView();
+          }
+        }).catch(function(){});
+      }
+    }
+
+    async function autoSyncGrStudentsFromErp() {
+      try {
+        var principal = appSession.principalObj || {};
+        var udise = String(principal.udise_code || "").trim();
+        var schoolId = String(getActiveSchoolId() || "").trim();
+        if (udise !== "08150803535" && schoolId !== "gr-children-academy") return;
+
+        var grUrl = "https://xcryclsgalfhrooqovcn.supabase.co";
+        var grKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhjcnljbHNnYWxmaHJvb3FvdmNuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQzMTM1NDUsImV4cCI6MjEwOTg4OTU0NX0.sAfZhjSEf_kp_e6Xs0YKmEx1dz3ePv7gxFjKAaU6gJs";
+        var grResp = await fetch(grUrl + "/rest/v1/students?select=admission_no,student_name,class_id,status&status=eq.active&class_id=in.(grca-class-nursery,grca-class-lkg,grca-class-ukg)", {
+          headers: { "apikey": grKey, "Authorization": "Bearer " + grKey }
+        });
+        if (!grResp.ok) return;
+        var grStudents = await grResp.json();
+        if (!Array.isArray(grStudents) || grStudents.length === 0) return;
+
+        var existing = await supabaseRest("/kids_students?udise_code=eq.08150803535&select=login_id");
+        var existingSet = {};
+        if (Array.isArray(existing)) {
+          existing.forEach(function(r) { existingSet[String(r.login_id).trim()] = true; });
+        }
+
+        var classMap = {
+          "grca-class-nursery": "Nursery",
+          "grca-class-lkg": "LKG",
+          "grca-class-ukg": "UKG"
+        };
+        var toInsert = [];
+        grStudents.forEach(function(s) {
+          var lid = String(s.admission_no || "").trim();
+          if (lid && !existingSet[lid] && classMap[s.class_id]) {
+            toInsert.push({
+              login_id: lid,
+              password_hash: "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4",
+              student_name: s.student_name,
+              student_class: classMap[s.class_id],
+              school_id: "gr-children-academy",
+              school_name: "GR Children Academy",
+              udise_code: "08150803535",
+              points: 0,
+              stars: 0,
+              badges: [],
+              tasks_completed: []
+            });
+          }
+        });
+
+        if (toInsert.length > 0) {
+          await supabaseRest("/kids_students", { method: "POST", body: toInsert });
+          if (typeof showToast === "function") {
+            showToast(toInsert.length + " new GR students auto-synced!", "success");
+          }
+        }
+      } catch (err) {
+        console.log("GR Auto-Sync note:", err.message || err);
+      }
     }
 
     function renderPrincipalPanelView() {
@@ -7511,7 +8113,7 @@
       var teachers = getAllClassTeachers(schoolId);
       var activeTeachers = teachers.filter(function(t) { return t.is_active; });
       var hwList = getAllHomeworkList(schoolId);
-      var totalStudents = (DEFAULT_SCHOOL_STUDENTS[schoolId] || []).length;
+      var totalStudents = getLocalCachedSchoolStudents(schoolId).length;
 
       var html = '<div class="principal-card">';
       html += '  <h3 style="font-size:16px; font-weight:900; color:#4527A0; margin-bottom:12px;">📊 Campus Analytics: ' + escapeHtml(school.name) + '</h3>';
@@ -7940,7 +8542,7 @@
       var instructions = "Please complete the " + chosenTopic.title + " assignment for " + cls + " Class. Review the lessons carefully and practice daily.";
       var moduleKey = chosenTopic.module_key || (topicSelect && topicSelect.options[topicSelect.selectedIndex] ? topicSelect.options[topicSelect.selectedIndex].getAttribute("data-module-key") : "") || "";
       var rawDueDate = dateInput ? dateInput.value.trim() : "";
-      var dueDate = (/^d{4}-d{2}-d{2}$/.test(rawDueDate)) ? rawDueDate : getTodayIstDateString();
+      var dueDate = (/^\d{4}-\d{2}-\d{2}$/.test(rawDueDate)) ? rawDueDate : getTodayIstDateString();
 
       var resolvedSchoolId = resolveHomeworkSchoolId(principal.school_id || principal.udise_code || schoolId || getActiveSchoolId());
       var normalizedClass = normalizeAssignedClass(cls);
@@ -7952,7 +8554,7 @@
       var principalMobile = principal.mobile || "";
 
       var targetMod = getCurriculumModulesForClass(normalizedClass).find(function(m) { return m.key === moduleKey; });
-      var attachmentGameId = targetMod ? ("game:" + targetMod.section + ":" + targetMod.tab) : (moduleKey ? ("game:" + moduleKey) : null);
+      var attachmentGameId = moduleKey ? ("game:" + moduleKey) : (targetMod ? ("game:" + targetMod.section + ":" + targetMod.tab) : null);
 
       var gContainer = document.getElementById("principal-hw-granular-container");
       var isGranular = gContainer && gContainer.style.display !== "none";
@@ -7975,8 +8577,13 @@
         }
         var gInfo = (typeof getGranularHomeworkInfo === "function") ? getGranularHomeworkInfo(attachmentGameId) : null;
         if (gInfo && gInfo.label) {
-          title = subject + ": " + gInfo.label;
-          instructions = "Practice " + gInfo.label + " (" + (toVal - fromVal + 1) + " Qs). Complete the quiz to earn stars!";
+          if (gInfo.subName) {
+            title = subject + ": " + gInfo.label;
+            instructions = "Practice " + gInfo.label + " (" + (toVal - fromVal + 1) + " Qs). Complete the quiz to earn stars!";
+          } else if (gInfo.rangeText) {
+            title = chosenTopic.title + " (" + gInfo.rangeText + ")";
+            instructions = "Practice " + chosenTopic.title + " (" + gInfo.rangeText + " - " + (toVal - fromVal + 1) + " Qs). Complete the quiz to earn stars!";
+          }
         }
       }
 
@@ -32932,9 +33539,7 @@ var DATA_UKG_MATH_ADDITION = [
       lineDrawingState.currentPos = { x: sx, y: sy };
 
       try {
-        if (card.setPointerCapture && e.pointerId !== undefined) {
-          card.setPointerCapture(e.pointerId);
-        }
+        // Pointer capture disabled for smooth mobile touch matching
       } catch (err) {}
 
       updateMatchingSvgLines();
@@ -33079,11 +33684,21 @@ var DATA_UKG_MATH_ADDITION = [
           speak(speechText, "hi-IN");
           updateMatchingSvgLines();
           updateMatchedCardStyles();
-          if (lineDrawingState.matchedPairs.length >= 4) {
-            triggerConfetti();
-            addStar("🎉 सभी 4 मिलान सही!", "शाबाश! सभी अक्षर सही मिलाए!", "hi-IN");
+          if (appSession.focusedHomeworkQuiz && typeof handleQuizAnswerSubmit === "function") {
+          handleQuizAnswerSubmit(true, { silent: true, skipAdvance: true });
+        }
+
+        if (lineDrawingState.matchedPairs.length >= 4) {
+          triggerConfetti();
+          addStar("🎉 सभी 4 मिलान सही!", "शाबाश! सभी अक्षर सही मिलाए!", "hi-IN");
+          setTimeout(function() {
+            lineDrawingState.matchedPairs = [];
+            lineDrawingState.selectedDot = null;
+            lineDrawingState.isDrawing = false;
+            appState.nurseryHindiMatchSetIndex = (appState.nurseryHindiMatchSetIndex || 0) + 1;
             renderCurrentView();
-          }
+          }, 900);
+        }
         } else {
           playTone("wrong");
           triggerWrongLine(leftDot, rightDot);
@@ -33113,10 +33728,20 @@ var DATA_UKG_MATH_ADDITION = [
         updateMatchingSvgLines();
         updateMatchedCardStyles();
 
+        if (appSession.focusedHomeworkQuiz && typeof handleQuizAnswerSubmit === "function") {
+          handleQuizAnswerSubmit(true, { silent: true, skipAdvance: true });
+        }
+
         if (lineDrawingState.matchedPairs.length >= 4) {
           triggerConfetti();
           addStar("🎉 All 4 Matched!", "Awesome! All 4 letters matched correctly!", "en-IN");
-          renderCurrentView();
+          setTimeout(function() {
+            lineDrawingState.matchedPairs = [];
+            lineDrawingState.selectedDot = null;
+            lineDrawingState.isDrawing = false;
+            appState.nurseryAbcMatchSetIndex = (appState.nurseryAbcMatchSetIndex || 0) + 1;
+            renderCurrentView();
+          }, 900);
         }
       } else {
         playTone("wrong");
@@ -34080,7 +34705,7 @@ function setNurseryNumSubTab(st) {
         var tAssignedClass = isTeacher ? normalizeAssignedClass(tObj.assigned_class) : "ALL";
         var isTeacherSingleLocked = isTeacher && (tAssignedClass !== "ALL");
 
-        var curClass = isStudentLocked ? (appSession.student.student_class || appSession.student.class_name || "Nursery") :
+        var curClass = isStudentLocked ? normalizeStudentClass(appSession.student.student_class || appSession.student.class_name || appSession.student.class, "Nursery") :
                        (isTeacherSingleLocked ? tAssignedClass :
                        (appSession.parentClass || (isTeacherLoggedIn ? appSession.teacherClass : "Nursery") || "Nursery"));
 
@@ -34232,7 +34857,7 @@ function setNurseryNumSubTab(st) {
           if (studentSubmission) {
             html += '  <div style="background:#E8F5E9; border:2px solid #81C784; border-radius:14px; padding:12px 14px; margin:10px 0; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">';
             html += '    <div style="font-size:13px; font-weight:900; color:#1B5E20; display:flex; align-items:center; gap:6px;">';
-            html += '      <span>✅ Homework Completed!</span>';
+            html += '      <span>✅ Homework Submitted & Sent to Teacher!</span>';
             html += '      <span style="font-size:11px; background:#C8E6C9; color:#2E7D32; padding:2px 8px; border-radius:8px; font-weight:800;">+30 Pts Earned</span>';
             html += '    </div>';
             html += '    <button class="btn-play-hw btn-practice-again" onclick="safeAction(function(){ startAssignedHomework(\'' + hw.id + '\', true); })" style="background:#2E7D32; color:#FFF; border:none; padding:8px 14px; border-radius:10px; font-size:12px; font-weight:900; cursor:pointer; display:flex; align-items:center; gap:6px;">🎮 Practice Again (No Extra Points)</button>';
@@ -34247,7 +34872,17 @@ function setNurseryNumSubTab(st) {
 
           // Live completion counter
           html += '  <div style="font-size:11px; font-weight:800; color:#2E7D32; margin-bottom:6px; text-align:center;">';
-          html += '    📈 Live Class Progress: <strong>' + doneCount + ' / ' + totalStudents + ' Students Completed</strong>';
+          var myRankText = '';
+          try {
+            var clsList = getStudentsForClass(curClass, schoolId).slice().sort(function(a, b) { return (b.total_points || 0) - (a.total_points || 0); });
+            var activeStu = appSession.student || appSession.studentObj;
+            var myLid = String((activeStu && (activeStu.login_id || activeStu.student_id)) || '').trim();
+            var myIdx = clsList.findIndex(function(st) { return String(st.login_id || st.student_id).trim().toLowerCase() === myLid.toLowerCase(); });
+            if (myIdx >= 0 && clsList.length > 0) {
+              myRankText = ' &nbsp;•&nbsp; 🏆 Your Position: <strong>#' + (myIdx + 1) + ' / ' + clsList.length + '</strong>';
+            }
+          } catch(e) {}
+          if (totalStudents === 0 && !window._stuRosterSyncedOnce) { window._stuRosterSyncedOnce = true; syncSchoolStudentsFromSupabase(schoolId).then(function(){ if (appState.section === "home") renderHome(); }).catch(function(){}); } html += '    📈 Live Class Progress: <strong>' + doneCount + ' / ' + Math.max(totalStudents, doneCount) + ' Students Completed</strong>' + myRankText;
           html += '  </div>';
 
           html += '</div>';
@@ -34619,7 +35254,7 @@ function setNurseryNumSubTab(st) {
           html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + subVoice + '\', \'en-IN\'); })" style="font-size: 14px; font-weight: 800; color: #1565C0; text-align: center; margin-bottom: 8px;">' + subTitle + ' 🔊</div>';
 
           // Matching Board Container with touch-action: none for zero page scrolling
-          html += '<div id="matching-board" class="matching-board-container">';
+          html += '<div id="matching-board" class="matching-board-container" style="touch-action: none; user-select: none; -webkit-user-select: none;">';
           html += '  <svg id="matching-svg" class="matching-svg-layer"></svg>';
           html += '  <div class="matching-cols-wrap">';
 
@@ -35028,7 +35663,7 @@ function setNurseryNumSubTab(st) {
 
           html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + matchTitle + '\', \'en-IN\'); })" style="font-size:14px;font-weight:800;color:#1565C0;text-align:center;margin-bottom:8px;">' + matchTitle + ' 🔊</div>';
 
-          html += '<div id="matching-board" class="matching-board-container">';
+          html += '<div id="matching-board" class="matching-board-container" style="touch-action: none; user-select: none; -webkit-user-select: none;">';
           html += '  <svg id="matching-svg" class="matching-svg-layer"></svg>';
           html += '  <div class="matching-cols-wrap">';
 
@@ -35637,7 +36272,7 @@ function setNurseryNumSubTab(st) {
           autoSpeak(matchPicCacheKey, matchPicTitle, "hi-IN");
 
           html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + matchPicTitle + '\', \'hi-IN\'); })" style="font-size: 14px; font-weight: 800; color: #C2185B; text-align: center; margin-bottom: 8px;">' + matchPicTitle + ' 🔊</div>';
-          html += '<div id="matching-board" class="matching-board-container">';
+          html += '<div id="matching-board" class="matching-board-container" style="touch-action: none; user-select: none; -webkit-user-select: none;">';
           html += '  <svg id="matching-svg" class="matching-svg-layer"></svg>';
           html += '  <div class="matching-cols-wrap">';
 
@@ -35702,7 +36337,7 @@ function setNurseryNumSubTab(st) {
           autoSpeak(matchSameCacheKey, matchSameTitle, "hi-IN");
 
           html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + matchSameTitle + '\', \'hi-IN\'); })" style="font-size: 14px; font-weight: 800; color: #1565C0; text-align: center; margin-bottom: 8px;">' + matchSameTitle + ' 🔊</div>';
-          html += '<div id="matching-board" class="matching-board-container">';
+          html += '<div id="matching-board" class="matching-board-container" style="touch-action: none; user-select: none; -webkit-user-select: none;">';
           html += '  <svg id="matching-svg" class="matching-svg-layer"></svg>';
           html += '  <div class="matching-cols-wrap">';
 
@@ -36591,7 +37226,7 @@ function setNurseryNumSubTab(st) {
           autoSpeak(matchPicCacheKey, matchPicTitle, "hi-IN");
 
           html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + matchPicTitle + '\', \'hi-IN\'); })" style="font-size: 14px; font-weight: 800; color: #C2185B; text-align: center; margin-bottom: 8px;">' + matchPicTitle + ' 🔊</div>';
-          html += '<div id="matching-board" class="matching-board-container">';
+          html += '<div id="matching-board" class="matching-board-container" style="touch-action: none; user-select: none; -webkit-user-select: none;">';
           html += '  <svg id="matching-svg" class="matching-svg-layer"></svg>';
           html += '  <div class="matching-cols-wrap">';
 
@@ -36656,7 +37291,7 @@ function setNurseryNumSubTab(st) {
           autoSpeak(matchSameCacheKey, matchSameTitle, "hi-IN");
 
           html += '<div class="touch-speak-item" onclick="safeAction(function(){ speak(\'' + matchSameTitle + '\', \'hi-IN\'); })" style="font-size: 14px; font-weight: 800; color: #1565C0; text-align: center; margin-bottom: 8px;">' + matchSameTitle + ' 🔊</div>';
-          html += '<div id="matching-board" class="matching-board-container">';
+          html += '<div id="matching-board" class="matching-board-container" style="touch-action: none; user-select: none; -webkit-user-select: none;">';
           html += '  <svg id="matching-svg" class="matching-svg-layer"></svg>';
           html += '  <div class="matching-cols-wrap">';
 
@@ -40055,6 +40690,11 @@ function setNurseryNumSubTab(st) {
         openPrincipalPanel();
       } else {
         renderHome();
+      }
+
+      // Always fetch latest student record & class from Supabase when an already logged-in student reloads/reopens
+      if (sessionType === "parent" && appSession.student) {
+        refreshActiveStudentSessionFromSupabase({ rerender: true });
       }
 
       // Live Supabase Sync (Homework, Teachers, Submissions)

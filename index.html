@@ -3586,10 +3586,20 @@
 
     function normalizeAssignedClass(cls) {
       var s = String(cls || "").trim().toLowerCase();
-      if (s === "nursery" || s.indexOf("nursery") !== -1) return "Nursery";
-      if (s === "lkg" || s.indexOf("lkg") !== -1) return "LKG";
-      if (s === "ukg" || s.indexOf("ukg") !== -1) return "UKG";
+      var compact = s.replace(/[\s._-]+/g, "");
+      if (s === "nursery" || compact.indexOf("nursery") !== -1) return "Nursery";
+      if (s === "lkg" || compact.indexOf("lkg") !== -1) return "LKG";
+      if (s === "ukg" || compact.indexOf("ukg") !== -1) return "UKG";
       return "ALL";
+    }
+
+    function normalizeStudentClass(cls, fallback) {
+      var raw = String(cls || "").trim();
+      var compact = raw.toLowerCase().replace(/[\s._-]+/g, "");
+      if (compact === "nursery" || compact.indexOf("nursery") !== -1 || compact === "nur") return "Nursery";
+      if (compact === "lkg" || compact.indexOf("lkg") !== -1 || compact.indexOf("lowerkg") !== -1) return "LKG";
+      if (compact === "ukg" || compact.indexOf("ukg") !== -1 || compact.indexOf("upperkg") !== -1) return "UKG";
+      return (typeof fallback === "string") ? fallback : (raw || "Nursery");
     }
 
     function getLocalUdiseAccounts() {
@@ -3754,14 +3764,30 @@
 
     function updateLocalStudentAccount(loginId, updates) {
       var accounts = getLocalStudentAccounts();
-      var cleanId = String(loginId || "").trim();
+      var cleanId = String(loginId || (updates && (updates.login_id || updates.student_id)) || "").trim();
+      var cleanIdLower = cleanId.toLowerCase();
+      var targetSchool = updates && (updates.school_id || updates.udise_code)
+        ? resolveHomeworkSchoolId(updates.school_id || updates.udise_code)
+        : "";
+      var normalizedUpdates = Object.assign({}, updates);
+      if (normalizedUpdates.student_class || normalizedUpdates.class_name || normalizedUpdates.class) {
+        var normCls = normalizeStudentClass(normalizedUpdates.student_class || normalizedUpdates.class_name || normalizedUpdates.class, "Nursery");
+        normalizedUpdates.student_class = normCls;
+        normalizedUpdates.class_name = normCls;
+        normalizedUpdates.class = normCls;
+      }
+
       var idx = accounts.findIndex(function(a) {
-        return String(a.login_id || a.student_id || a.mobile).trim() === cleanId;
+        var aId = String(a.login_id || a.student_id || a.mobile || "").trim().toLowerCase();
+        if (!cleanIdLower || aId !== cleanIdLower) return false;
+        if (!targetSchool) return true;
+        var aSchool = (a.school_id || a.udise_code) ? resolveHomeworkSchoolId(a.school_id || a.udise_code) : "";
+        return !aSchool || aSchool === targetSchool;
       });
       if (idx !== -1) {
-        Object.assign(accounts[idx], updates);
+        Object.assign(accounts[idx], normalizedUpdates);
       } else {
-        accounts.push(Object.assign({ login_id: cleanId }, updates));
+        accounts.push(Object.assign({ login_id: cleanId }, normalizedUpdates));
       }
       try {
         localStorage.setItem("taa_student_accounts_cache", JSON.stringify(accounts));
@@ -3769,59 +3795,140 @@
       return accounts;
     }
 
-    async function getStudentAccount(udiseCode, loginId) {
-      if (arguments.length === 1) {
-        loginId = udiseCode;
-        udiseCode = "";
+    function resolveUdiseAndSchool(udiseOrSchoolId) {
+      var raw = String(udiseOrSchoolId || "").trim();
+      var digits = raw.replace(/\D/g, "");
+      var normSchool = raw ? resolveHomeworkSchoolId(raw) : "";
+      var cleanUdise = digits;
+      if (!cleanUdise && normSchool) {
+        if (normSchool === "the-abacus-academy") cleanUdise = "08150803534";
+        else if (normSchool === "gr_academy") cleanUdise = "08150803535";
       }
-      var cleanUdise = String(udiseCode || "").trim().replace(/\D/g, "");
-      var cleanId = String(loginId || "").trim();
-      if (!cleanId) return null;
+      if (!normSchool && cleanUdise) {
+        normSchool = resolveHomeworkSchoolId(cleanUdise);
+      }
+      return {
+        udiseCode: cleanUdise,
+        schoolId: normSchool
+      };
+    }
 
-      // 1. Supabase REST query with strict School UDISE code / school_id isolation
+    function normalizeFetchedStudentRecord(acc, fallbackUdise) {
+      if (!acc) return null;
+      var normalized = Object.assign({}, acc);
+      if (normalized.school_id === "abacus") normalized.school_id = "the-abacus-academy";
+      if (normalized.school_id === "gr_academy") normalized.school_id = "gr-children-academy";
+      if (!normalized.udise_code && fallbackUdise) normalized.udise_code = fallbackUdise;
+      if (!normalized.udise_code && normalized.school_id) {
+        var resolved = resolveUdiseAndSchool(normalized.school_id);
+        if (resolved.udiseCode) normalized.udise_code = resolved.udiseCode;
+      }
+      if (!normalized.school_id && normalized.udise_code) {
+        normalized.school_id = (normalized.udise_code === "08150803535") ? "gr-children-academy" : "the-abacus-academy";
+      }
+      var freshClass = normalizeStudentClass(normalized.student_class || normalized.class_name || normalized.class, "Nursery");
+      normalized.student_class = freshClass;
+      normalized.class_name = freshClass;
+      normalized.class = freshClass;
+      normalized.login_id = String(normalized.login_id || normalized.student_id || normalized.admission_no || "").trim();
+      normalized.student_id = String(normalized.student_id || normalized.login_id || normalized.id || "").trim();
+      return normalized;
+    }
+
+    function doesStudentMatchSchool(acc, cleanUdise, normSchool) {
+      if (!acc) return false;
+      if (!cleanUdise && !normSchool) return true;
+      var accUdise = String(acc.udise_code || "").trim();
+      var accSchool = acc.school_id ? resolveHomeworkSchoolId(acc.school_id) : "";
+      if (cleanUdise && accUdise === cleanUdise) return true;
+      if (normSchool && accSchool === normSchool) return true;
+      if (cleanUdise === "08150803534" && (acc.school_id === "the-abacus-academy" || acc.school_id === "abacus" || !accUdise)) return true;
+      if (cleanUdise === "08150803535" && (acc.school_id === "gr-children-academy" || acc.school_id === "gr_academy")) return true;
+      return false;
+    }
+
+    async function fetchLatestStudentFromSupabase(udiseOrSchoolId, loginId, altStudentId) {
+      var scope = resolveUdiseAndSchool(udiseOrSchoolId);
+      var cleanUdise = scope.udiseCode;
+      var normSchool = scope.schoolId;
+      var candidateIds = [];
+      [loginId, altStudentId].forEach(function(v) {
+        var s = String(v || "").trim();
+        if (s && candidateIds.indexOf(s) === -1) candidateIds.push(s);
+      });
+      if (candidateIds.length === 0) return null;
+
       try {
-        var query = "/kids_students?login_id=ilike." + encodeURIComponent(cleanId);
-        if (cleanUdise) {
-          if (cleanUdise === "08150803534") {
-            query += "&or=(udise_code.eq." + encodeURIComponent(cleanUdise) + ",school_id.eq.the-abacus-academy,school_id.eq.abacus)";
-          } else if (cleanUdise === "08150803535") {
-            query += "&or=(udise_code.eq." + encodeURIComponent(cleanUdise) + ",school_id.eq.gr-children-academy,school_id.eq.gr_academy)";
-          } else {
+        for (var i = 0; i < candidateIds.length; i++) {
+          var cleanId = candidateIds[i];
+          var query = "/kids_students?login_id=ilike." + encodeURIComponent(cleanId);
+          if (cleanUdise === "08150803534" || normSchool === "the-abacus-academy") {
+            query += "&or=(udise_code.eq.08150803534,school_id.eq.the-abacus-academy,school_id.eq.abacus)";
+          } else if (cleanUdise === "08150803535" || normSchool === "gr_academy") {
+            query += "&or=(udise_code.eq.08150803535,school_id.eq.gr-children-academy,school_id.eq.gr_academy)";
+          } else if (cleanUdise && normSchool) {
+            query += "&or=(udise_code.eq." + encodeURIComponent(cleanUdise) + ",school_id.eq." + encodeURIComponent(normSchool) + ")";
+          } else if (cleanUdise) {
             query += "&udise_code=eq." + encodeURIComponent(cleanUdise);
+          } else if (normSchool) {
+            query += "&school_id=eq." + encodeURIComponent(normSchool);
           }
-        }
-        var res = await supabaseRest(query);
-        if (Array.isArray(res) && res.length > 0) {
-          var acc = res[0];
-          if (acc.school_id === "abacus") acc.school_id = "the-abacus-academy";
-          if (acc.school_id === "gr_academy") acc.school_id = "gr-children-academy";
-          if (!acc.udise_code && cleanUdise) acc.udise_code = cleanUdise;
-          updateLocalStudentAccount(cleanId, acc);
-          return acc;
-        }
 
-        // Secondary query by login_id directly if or filter didn't match (e.g. udise_code is null in DB)
-        var resIdOnly = await supabaseRest("/kids_students?login_id=ilike." + encodeURIComponent(cleanId));
-        if (Array.isArray(resIdOnly) && resIdOnly.length > 0) {
-          var matchedAcc = resIdOnly.find(function(a) {
-            var accUdise = String(a.udise_code || "").trim();
-            if (!cleanUdise) return true;
-            if (accUdise === cleanUdise) return true;
-            if (cleanUdise === "08150803534" && (a.school_id === "the-abacus-academy" || a.school_id === "abacus" || !accUdise)) return true;
-            if (cleanUdise === "08150803535" && (a.school_id === "gr-children-academy" || a.school_id === "gr_academy")) return true;
-            return false;
-          });
-          if (matchedAcc) {
-            if (matchedAcc.school_id === "abacus") matchedAcc.school_id = "the-abacus-academy";
-            if (matchedAcc.school_id === "gr_academy") matchedAcc.school_id = "gr-children-academy";
-            if (!matchedAcc.udise_code && cleanUdise) matchedAcc.udise_code = cleanUdise;
-            updateLocalStudentAccount(cleanId, matchedAcc);
-            return matchedAcc;
+          var res = await supabaseRest(query);
+          if (Array.isArray(res) && res.length > 0) {
+            var acc = normalizeFetchedStudentRecord(res[0], cleanUdise);
+            updateLocalStudentAccount(acc.login_id || cleanId, acc);
+            return acc;
+          }
+
+          // Secondary query by login_id directly if or filter didn't match (e.g. udise_code is null in DB)
+          var resIdOnly = await supabaseRest("/kids_students?login_id=ilike." + encodeURIComponent(cleanId));
+          if (Array.isArray(resIdOnly) && resIdOnly.length > 0) {
+            var matchedAcc = resIdOnly.find(function(a) {
+              return doesStudentMatchSchool(a, cleanUdise, normSchool);
+            });
+            if (matchedAcc) {
+              var normMatched = normalizeFetchedStudentRecord(matchedAcc, cleanUdise);
+              updateLocalStudentAccount(normMatched.login_id || cleanId, normMatched);
+              return normMatched;
+            }
+          }
+
+          // UUID primary-key fallback if login_id wasn't matched directly
+          if (typeof isValidUuid === "function" && isValidUuid(cleanId)) {
+            var resByUuid = await supabaseRest("/kids_students?id=eq." + encodeURIComponent(cleanId));
+            if (Array.isArray(resByUuid) && resByUuid.length > 0) {
+              var matchedByUuid = resByUuid.find(function(a) {
+                return doesStudentMatchSchool(a, cleanUdise, normSchool);
+              });
+              if (matchedByUuid) {
+                var normUuidAcc = normalizeFetchedStudentRecord(matchedByUuid, cleanUdise);
+                updateLocalStudentAccount(normUuidAcc.login_id || cleanId, normUuidAcc);
+                return normUuidAcc;
+              }
+            }
           }
         }
       } catch(e) {
         console.log("Supabase kids_students query note:", e.message || e);
       }
+      return null;
+    }
+
+    async function getStudentAccount(udiseCode, loginId) {
+      if (arguments.length === 1) {
+        loginId = udiseCode;
+        udiseCode = "";
+      }
+      var scope = resolveUdiseAndSchool(udiseCode);
+      var cleanUdise = scope.udiseCode;
+      var normSchool = scope.schoolId;
+      var cleanId = String(loginId || "").trim();
+      if (!cleanId) return null;
+
+      // 1. Always fetch latest record from Supabase REST first with strict School UDISE / school_id isolation
+      var remoteAcc = await fetchLatestStudentFromSupabase(udiseCode, cleanId);
+      if (remoteAcc) return remoteAcc;
 
       // 2. Local fallback matching BOTH udise_code AND login_id
       var accounts = getLocalStudentAccounts();
@@ -3832,14 +3939,9 @@
         var aMob = String(a.mobile || "").trim().toLowerCase();
         var targetId = cleanId.toLowerCase();
         var matchId = (aId === targetId || aStuId === targetId || aAdm === targetId || aMob === targetId);
-
-        var aUdise = String(a.udise_code || "").trim();
-        var matchUdise = (!cleanUdise || aUdise === cleanUdise ||
-                          (cleanUdise === "08150803534" && (a.school_id === "the-abacus-academy" || a.school_id === "abacus" || !aUdise)) ||
-                          (cleanUdise === "08150803535" && (a.school_id === "gr-children-academy" || a.school_id === "gr_academy")));
-        return matchId && matchUdise;
+        return matchId && doesStudentMatchSchool(a, cleanUdise, normSchool);
       });
-      return found || null;
+      return found ? normalizeFetchedStudentRecord(found, cleanUdise) : null;
     }
 
     // Default School Students (Empty for production, populated from Supabase)
@@ -4610,21 +4712,27 @@
     async function refreshStudentHomeworkManual() {
       var btn = document.getElementById("btn-refresh-homework");
       if (btn) btn.innerHTML = "⏳ Refreshing...";
-      showToast("Fetching latest homework from Supabase...", "info");
-      var sCls = appSession.parentClass || (appSession.student && (appSession.student.student_class || appSession.student.class_name)) || "Nursery";
+      showToast("Fetching latest class & homework from Supabase...", "info");
+      if (appSession.student && (appSession.type === "parent" || appSession.role === "student")) {
+        try {
+          await refreshActiveStudentSessionFromSupabase({ rerender: false, skipHomeworkFetch: true });
+        } catch(e) {}
+      }
+      var sCls = normalizeStudentClass(appSession.parentClass || (appSession.student && (appSession.student.student_class || appSession.student.class_name || appSession.student.class)), "Nursery");
       var sSchool = (appSession.student && (appSession.student.udise_code || appSession.student.school_id)) || getActiveSchoolId();
       var fetchKey = resolveHomeworkSchoolId(sSchool) + "_" + normalizeAssignedClass(sCls);
       _studentHwFetchedMap[fetchKey] = true;
       try {
         var rows = await fetchStudentHomeworkFromSupabase(sCls, sSchool, false);
         if (Array.isArray(rows) && rows.length > 0) {
-          showToast("Loaded " + rows.length + " homework item(s)! 🚀", "success");
+          showToast("Loaded " + rows.length + " homework item(s) for " + sCls + "! 🚀", "success");
         } else {
           showToast("No homework found in Supabase for " + sCls, "info");
         }
       } catch(e) {
         showToast("Fetch failed: " + (e.message || e), "wrong");
       }
+      renderHeaderStatus();
       renderHome();
     }
 
@@ -4642,6 +4750,42 @@
       return getAllClassTeachers(schoolId);
     }
 
+    function getLocalCachedSchoolStudents(schoolId) {
+      schoolId = schoolId || getActiveSchoolId();
+      var normSchool = resolveHomeworkSchoolId(schoolId);
+      var mem = DEFAULT_SCHOOL_STUDENTS[schoolId] || DEFAULT_SCHOOL_STUDENTS[normSchool] ||
+        (normSchool === "gr_academy" ? DEFAULT_SCHOOL_STUDENTS["gr-children-academy"] : null) ||
+        (normSchool === "the-abacus-academy" ? DEFAULT_SCHOOL_STUDENTS["abacus"] : null);
+      if (Array.isArray(mem) && mem.length > 0) return mem;
+      try {
+        var raw = localStorage.getItem("taa_kids_students_roster_" + normSchool);
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            DEFAULT_SCHOOL_STUDENTS[schoolId] = parsed;
+            DEFAULT_SCHOOL_STUDENTS[normSchool] = parsed;
+            if (normSchool === "gr_academy") DEFAULT_SCHOOL_STUDENTS["gr-children-academy"] = parsed;
+            return parsed;
+          }
+        }
+      } catch(e) {}
+      return Array.isArray(mem) ? mem : [];
+    }
+
+    function saveLocalCachedSchoolStudents(schoolId, mapped) {
+      var normSchool = resolveHomeworkSchoolId(schoolId || getActiveSchoolId());
+      DEFAULT_SCHOOL_STUDENTS[schoolId] = mapped;
+      DEFAULT_SCHOOL_STUDENTS[normSchool] = mapped;
+      if (normSchool === "gr_academy") {
+        DEFAULT_SCHOOL_STUDENTS["gr-children-academy"] = mapped;
+      } else if (normSchool === "the-abacus-academy") {
+        DEFAULT_SCHOOL_STUDENTS["abacus"] = mapped;
+      }
+      try {
+        localStorage.setItem("taa_kids_students_roster_" + normSchool, JSON.stringify(mapped));
+      } catch(e) {}
+    }
+
     async function syncSchoolStudentsFromSupabase(schoolId) {
       schoolId = schoolId || getActiveSchoolId();
       var normSchool = resolveHomeworkSchoolId(schoolId);
@@ -4657,29 +4801,70 @@
         var res = await supabaseRest(query);
         if (Array.isArray(res)) {
           var mapped = res.map(function(r) {
+            var normCls = normalizeStudentClass(r.student_class || r.class_name || r.class, "");
+            var stuSchool = (r.school_id === "abacus") ? "the-abacus-academy" :
+                            ((r.school_id === "gr_academy") ? "gr-children-academy" : (r.school_id || (normSchool === "gr_academy" ? "gr-children-academy" : "the-abacus-academy")));
             return {
               student_id: String(r.login_id || r.id || "").trim(),
               db_id: String(r.id || "").trim(),
               login_id: String(r.login_id || "").trim(),
               admission_no: String(r.login_id || "").trim(),
               student_name: r.student_name || "Student",
-              class_name: r.student_class || "",
+              class_name: normCls,
+              student_class: normCls,
+              school_id: stuSchool,
+              udise_code: String(r.udise_code || (normSchool === "gr_academy" ? "08150803535" : (normSchool === "the-abacus-academy" ? "08150803534" : ""))).trim(),
               total_points: Number(r.points) || 0,
+              points: Number(r.points) || 0,
               stars: Number(r.stars) || 0,
               badges: Array.isArray(r.badges) && r.badges.length > 0 ? r.badges : ["Welcome Explorer 🌟"]
             };
           });
-          DEFAULT_SCHOOL_STUDENTS[schoolId] = mapped;
-          DEFAULT_SCHOOL_STUDENTS[normSchool] = mapped;
-          if (normSchool === "gr_academy") {
-            DEFAULT_SCHOOL_STUDENTS["gr-children-academy"] = mapped;
+          saveLocalCachedSchoolStudents(schoolId, mapped);
+
+          // Overwrite local student accounts cache for this school so moved students never retain old class
+          try {
+            var cachedAccounts = getLocalStudentAccounts();
+            var otherSchoolAccounts = cachedAccounts.filter(function(a) {
+              var aSchool = (a.school_id || a.udise_code) ? resolveHomeworkSchoolId(a.school_id || a.udise_code) : "";
+              return aSchool && aSchool !== normSchool;
+            });
+            var prevByLogin = {};
+            cachedAccounts.forEach(function(a) {
+              var k = String(a.login_id || a.student_id || "").trim().toLowerCase();
+              if (k) prevByLogin[k] = a;
+            });
+            var refreshedSchoolAccounts = mapped.map(function(m) {
+              var prev = prevByLogin[String(m.login_id || m.student_id).toLowerCase()] || {};
+              return Object.assign({}, prev, m, {
+                class_name: m.class_name,
+                student_class: m.student_class,
+                class: m.class_name
+              });
+            });
+            localStorage.setItem("taa_student_accounts_cache", JSON.stringify(otherSchoolAccounts.concat(refreshedSchoolAccounts)));
+          } catch(e) {}
+
+          // If an active student session belongs to this school, sync its class immediately too
+          if (appSession.student && (appSession.type === "parent" || appSession.role === "student")) {
+            var activeStuSchool = resolveHomeworkSchoolId(appSession.student.school_id || appSession.student.udise_code || appSession.schoolId);
+            if (activeStuSchool === normSchool) {
+              var curLid = String(appSession.student.login_id || appSession.student.student_id || "").trim().toLowerCase();
+              var freshMatch = mapped.find(function(m) {
+                return String(m.login_id || m.student_id || "").trim().toLowerCase() === curLid;
+              });
+              if (freshMatch && freshMatch.student_class) {
+                applyFreshStudentSession(freshMatch, { rerender: false });
+              }
+            }
           }
+
           return mapped;
         }
       } catch (err) {
         console.log("Supabase students roster sync note:", err.message || err);
       }
-      return DEFAULT_SCHOOL_STUDENTS[schoolId] || [];
+      return getLocalCachedSchoolStudents(schoolId);
     }
 
     async function syncSubmissionsFromSupabase(schoolId) {
@@ -4804,8 +4989,12 @@
 
     function getStudentsForClass(className, schoolId) {
       schoolId = schoolId || getActiveSchoolId();
-      var list = DEFAULT_SCHOOL_STUDENTS[schoolId] || DEFAULT_SCHOOL_STUDENTS["the-abacus-academy"];
-      return list.filter(function(s) { return s.class_name === className; });
+      var targetClass = normalizeStudentClass(className, "");
+      if (!targetClass) return [];
+      var list = getLocalCachedSchoolStudents(schoolId);
+      return list.filter(function(s) {
+        return normalizeStudentClass(s.class_name || s.student_class || s.class, "") === targetClass;
+      });
     }
 
     function getRosterForClass(className, schoolId) {
@@ -4907,13 +5096,17 @@
         try {
           appSession.student = JSON.parse(studentSession);
           var stuId = String(appSession.student.login_id || appSession.student.student_id || appSession.student.id || "default");
+          var restoredClass = normalizeStudentClass(appSession.student.student_class || appSession.student.class_name || appSession.student.class, "Nursery");
+          appSession.student.student_class = restoredClass;
+          appSession.student.class_name = restoredClass;
+          appSession.student.class = restoredClass;
           appSession.student.reward_counts = appSession.student.reward_counts || getStudentRewardCounts(stuId);
           appSession.type = "parent";
           appSession.role = "student";
-          appSession.parentClass = appSession.student.student_class || appSession.student.class_name || "Nursery";
+          appSession.parentClass = restoredClass;
           appState.stars = Math.floor(appSession.student.stars || appSession.student.points || appSession.student.total_points || 0);
           if (appSession.student.school_id) {
-            appSession.schoolId = appSession.student.school_id;
+            appSession.schoolId = resolveHomeworkSchoolId(appSession.student.school_id);
           }
           syncHeaderPointsUI(appSession.student.points);
           return "parent";
@@ -4922,6 +5115,126 @@
         }
       }
       return null;
+    }
+
+    function applyFreshStudentSession(freshAcc, options) {
+      options = options || {};
+      if (!freshAcc || !appSession.student) return null;
+      var curStu = appSession.student;
+      var prevClass = normalizeStudentClass(curStu.student_class || curStu.class_name || curStu.class, "Nursery");
+      var freshClass = normalizeStudentClass(freshAcc.student_class || freshAcc.class_name || freshAcc.class, prevClass || "Nursery");
+      var stuId = String(freshAcc.login_id || curStu.login_id || curStu.student_id || curStu.id || "default").trim();
+
+      var merged = Object.assign({}, curStu, freshAcc, {
+        login_id: String(freshAcc.login_id || curStu.login_id || stuId).trim(),
+        student_id: String(freshAcc.student_id || freshAcc.login_id || curStu.student_id || stuId).trim(),
+        student_class: freshClass,
+        class_name: freshClass,
+        class: freshClass
+      });
+      merged.reward_counts = merged.reward_counts || curStu.reward_counts || getStudentRewardCounts(stuId);
+
+      appSession.student = merged;
+      appSession.parentClass = freshClass;
+      if (merged.school_id || merged.udise_code) {
+        appSession.schoolId = resolveHomeworkSchoolId(merged.school_id || merged.udise_code);
+      }
+      appState.stars = Math.floor(merged.stars || merged.points || merged.total_points || 0);
+
+      try {
+        localStorage.setItem("taa_kids_student_session", JSON.stringify(merged));
+      } catch(e) {}
+      updateLocalStudentAccount(merged.login_id || stuId, merged);
+
+      // Keep in-memory & cached school roster aligned with updated class
+      var normSchool = resolveHomeworkSchoolId(merged.school_id || merged.udise_code || appSession.schoolId);
+      var roster = getLocalCachedSchoolStudents(normSchool);
+      if (Array.isArray(roster) && roster.length > 0) {
+        var stuLower = String(merged.login_id || merged.student_id).toLowerCase();
+        var updatedRoster = false;
+        roster.forEach(function(item) {
+          var itemLid = String(item.login_id || item.student_id || "").trim().toLowerCase();
+          if (itemLid && itemLid === stuLower) {
+            item.class_name = freshClass;
+            item.student_class = freshClass;
+            if (typeof merged.points === "number") {
+              item.total_points = merged.points;
+              item.points = merged.points;
+            }
+            updatedRoster = true;
+          }
+        });
+        if (updatedRoster) saveLocalCachedSchoolStudents(normSchool, roster);
+      }
+
+      if (prevClass !== freshClass) {
+        delete _studentHwFetchedMap[normSchool + "_" + prevClass];
+        delete _studentHwFetchedMap[normSchool + "_" + freshClass];
+      }
+
+      syncHeaderPointsUI(merged.points);
+      if (options.rerender !== false) {
+        renderHeaderStatus();
+        if (!appSession.focusedHomeworkQuiz && (appState.section === "home" || prevClass !== freshClass)) {
+          if (prevClass !== freshClass && appState.section !== "home") {
+            appState.section = "home";
+          }
+          renderHome();
+        }
+      }
+      return { prevClass: prevClass, freshClass: freshClass, student: merged };
+    }
+
+    var _studentSessionRefreshPromise = null;
+    async function refreshActiveStudentSessionFromSupabase(options) {
+      options = options || {};
+      if (!appSession.student || (appSession.type !== "parent" && appSession.role !== "student")) {
+        return null;
+      }
+      if (_studentSessionRefreshPromise) {
+        return _studentSessionRefreshPromise;
+      }
+      _studentSessionRefreshPromise = (async function() {
+        try {
+          var stu = appSession.student;
+          var loginId = String(stu.login_id || stu.student_id || stu.admission_no || "").trim();
+          var altId = String(stu.student_id || stu.admission_no || "").trim();
+          var schoolOrUdise = String(stu.udise_code || stu.school_id || appSession.schoolId || getActiveSchoolId() || "").trim();
+          if (!loginId && !altId) return null;
+
+          var freshAcc = await fetchLatestStudentFromSupabase(schoolOrUdise, loginId, altId);
+          if (!freshAcc) return null;
+
+          var applied = applyFreshStudentSession(freshAcc, { rerender: false });
+          var freshClass = applied ? applied.freshClass : normalizeStudentClass(freshAcc.student_class || freshAcc.class_name || freshAcc.class, "Nursery");
+          var sSchool = (applied && (applied.student.udise_code || applied.student.school_id)) || schoolOrUdise;
+
+          if (!options.skipHomeworkFetch) {
+            try {
+              var fetchKey = resolveHomeworkSchoolId(sSchool) + "_" + normalizeAssignedClass(freshClass);
+              _studentHwFetchedMap[fetchKey] = true;
+              await fetchStudentHomeworkFromSupabase(freshClass, sSchool, false);
+            } catch(e) {}
+          }
+
+          if (options.rerender !== false) {
+            renderHeaderStatus();
+            if (!appSession.focusedHomeworkQuiz && (appState.section === "home" || (applied && applied.prevClass !== applied.freshClass))) {
+              if (applied && applied.prevClass !== applied.freshClass && appState.section !== "home") {
+                appState.section = "home";
+              }
+              renderHome();
+            }
+          }
+          return applied ? applied.student : freshAcc;
+        } catch(e) {
+          console.log("Student session refresh note:", e.message || e);
+          return null;
+        } finally {
+          _studentSessionRefreshPromise = null;
+        }
+      })();
+      return _studentSessionRefreshPromise;
     }
 
     function renderHeaderStatus() {
@@ -5144,12 +5457,12 @@
       }
       appSession.subscription = sub;
 
-      // Success: Save student session
+      // Success: Save student session with fresh normalized class from Supabase
       account.udise_code = studentUdise;
-      var studentClass = normalizeAssignedClass(account.student_class || account.class_name);
-      if (studentClass === "ALL" || !studentClass) studentClass = "Nursery";
+      var studentClass = normalizeStudentClass(account.student_class || account.class_name || account.class, "Nursery");
       account.student_class = studentClass;
       account.class_name = studentClass;
+      account.class = studentClass;
 
       appSession.type = "parent";
       appSession.role = "student";
@@ -5171,9 +5484,12 @@
 
       localStorage.setItem("taa_kids_student_session", JSON.stringify(account));
       localStorage.setItem("taa_kids_parent_session", "active");
+      updateLocalStudentAccount(account.login_id || loginId, account);
 
       // Fresh homework sync from Supabase for student's class and school
       try {
+        var loginFetchKey = resolveHomeworkSchoolId(studentUdise || appSession.schoolId) + "_" + normalizeAssignedClass(studentClass);
+        _studentHwFetchedMap[loginFetchKey] = true;
         await fetchStudentHomeworkFromSupabase(studentClass, studentUdise || appSession.schoolId);
       } catch(e) {}
 
@@ -5219,7 +5535,10 @@
       }
       appSession.type = "parent";
       appSession.role = "student";
-      appSession.parentClass = appSession.student.student_class || appSession.student.class_name || targetClass || "Nursery";
+      var normCls = normalizeStudentClass(appSession.student.student_class || appSession.student.class_name || appSession.student.class || targetClass, "Nursery");
+      appSession.student.student_class = normCls;
+      appSession.student.class_name = normCls;
+      appSession.parentClass = normCls;
       appSession.parentTab = "homework";
       localStorage.setItem("taa_kids_parent_session", "active");
       playTone("fanfare");
@@ -5230,11 +5549,7 @@
       renderHeaderStatus();
       renderHome();
 
-      var sCls = appSession.parentClass;
-      var sSchool = (appSession.student && (appSession.student.udise_code || appSession.student.school_id)) || getActiveSchoolId();
-      fetchStudentHomeworkFromSupabase(sCls, sSchool).then(function() {
-        renderHome();
-      }).catch(function() {});
+      refreshActiveStudentSessionFromSupabase({ rerender: true }).catch(function() {});
 
       setTimeout(function() {
         var hub = document.getElementById("parent-student-hub");
@@ -6230,6 +6545,15 @@
       document.getElementById("filter-pills-bar").style.display = "none";
       renderHeaderStatus();
       renderTeacherPanelView();
+      var sid = getActiveSchoolId();
+      Promise.all([
+        syncSchoolStudentsFromSupabase(sid),
+        syncSubmissionsFromSupabase(sid)
+      ]).then(function() {
+        if (appState.section === "teacher" && appSession.type === "teacher") {
+          renderTeacherPanelView();
+        }
+      }).catch(function(){});
     }
 
     function switchTeacherDashboardTab(tab) {
@@ -6258,6 +6582,17 @@
       appSession.teacherClass = cls;
       playTone("pop");
       renderTeacherPanelView();
+      if (appSession.teacherTab === "report" || appSession.teacherTab === "ranking") {
+        var sid = getActiveSchoolId();
+        Promise.all([
+          syncSchoolStudentsFromSupabase(sid),
+          syncSubmissionsFromSupabase(sid)
+        ]).then(function() {
+          if (appState.section === "teacher" && appSession.type === "teacher" && appSession.teacherClass === cls) {
+            renderTeacherPanelView();
+          }
+        }).catch(function(){});
+      }
     }
 
     function renderTeacherPanelView() {
@@ -7086,8 +7421,14 @@
       renderHeaderStatus();
       renderPrincipalPanelView();
       autoSyncGrStudentsFromErp();
-      syncUdiseAccountsFromSupabase().then(function() {
-        if (appState.section === "principal" && appSession.principalTab === "teachers") {
+      var sid = getActiveSchoolId();
+      Promise.all([
+        syncUdiseAccountsFromSupabase().catch(function(){}),
+        syncSchoolStudentsFromSupabase(sid).catch(function(){}),
+        syncHomeworkFromSupabase(sid).catch(function(){}),
+        syncSubmissionsFromSupabase(sid).catch(function(){})
+      ]).then(function() {
+        if (appState.section === "principal" && appSession.type === "principal") {
           renderPrincipalPanelView();
         }
       });
@@ -7772,7 +8113,7 @@
       var teachers = getAllClassTeachers(schoolId);
       var activeTeachers = teachers.filter(function(t) { return t.is_active; });
       var hwList = getAllHomeworkList(schoolId);
-      var totalStudents = (DEFAULT_SCHOOL_STUDENTS[schoolId] || []).length;
+      var totalStudents = getLocalCachedSchoolStudents(schoolId).length;
 
       var html = '<div class="principal-card">';
       html += '  <h3 style="font-size:16px; font-weight:900; color:#4527A0; margin-bottom:12px;">📊 Campus Analytics: ' + escapeHtml(school.name) + '</h3>';
@@ -34364,7 +34705,7 @@ function setNurseryNumSubTab(st) {
         var tAssignedClass = isTeacher ? normalizeAssignedClass(tObj.assigned_class) : "ALL";
         var isTeacherSingleLocked = isTeacher && (tAssignedClass !== "ALL");
 
-        var curClass = isStudentLocked ? (appSession.student.student_class || appSession.student.class_name || "Nursery") :
+        var curClass = isStudentLocked ? normalizeStudentClass(appSession.student.student_class || appSession.student.class_name || appSession.student.class, "Nursery") :
                        (isTeacherSingleLocked ? tAssignedClass :
                        (appSession.parentClass || (isTeacherLoggedIn ? appSession.teacherClass : "Nursery") || "Nursery"));
 
@@ -34533,14 +34874,15 @@ function setNurseryNumSubTab(st) {
           html += '  <div style="font-size:11px; font-weight:800; color:#2E7D32; margin-bottom:6px; text-align:center;">';
           var myRankText = '';
           try {
-            var clsList = getStudentsForClass(cls, schoolId).slice().sort(function(a, b) { return (b.total_points || 0) - (a.total_points || 0); });
-            var myLid = String((appSession.studentObj && (appSession.studentObj.login_id || appSession.studentObj.student_id)) || '').trim();
-            var myIdx = clsList.findIndex(function(st) { return String(st.login_id || st.student_id).trim() === myLid; });
+            var clsList = getStudentsForClass(curClass, schoolId).slice().sort(function(a, b) { return (b.total_points || 0) - (a.total_points || 0); });
+            var activeStu = appSession.student || appSession.studentObj;
+            var myLid = String((activeStu && (activeStu.login_id || activeStu.student_id)) || '').trim();
+            var myIdx = clsList.findIndex(function(st) { return String(st.login_id || st.student_id).trim().toLowerCase() === myLid.toLowerCase(); });
             if (myIdx >= 0 && clsList.length > 0) {
               myRankText = ' &nbsp;•&nbsp; 🏆 Your Position: <strong>#' + (myIdx + 1) + ' / ' + clsList.length + '</strong>';
             }
           } catch(e) {}
-          if (totalStudents === 0 && !window._stuRosterSyncedOnce) { window._stuRosterSyncedOnce = true; syncSchoolStudentsFromSupabase(schoolId).then(function(){ if (typeof renderStudentHome === 'function') renderStudentHome(); }).catch(function(){}); } html += '    📈 Live Class Progress: <strong>' + doneCount + ' / ' + Math.max(totalStudents, doneCount) + ' Students Completed</strong>' + myRankText;
+          if (totalStudents === 0 && !window._stuRosterSyncedOnce) { window._stuRosterSyncedOnce = true; syncSchoolStudentsFromSupabase(schoolId).then(function(){ if (appState.section === "home") renderHome(); }).catch(function(){}); } html += '    📈 Live Class Progress: <strong>' + doneCount + ' / ' + Math.max(totalStudents, doneCount) + ' Students Completed</strong>' + myRankText;
           html += '  </div>';
 
           html += '</div>';
@@ -40348,6 +40690,11 @@ function setNurseryNumSubTab(st) {
         openPrincipalPanel();
       } else {
         renderHome();
+      }
+
+      // Always fetch latest student record & class from Supabase when an already logged-in student reloads/reopens
+      if (sessionType === "parent" && appSession.student) {
+        refreshActiveStudentSessionFromSupabase({ rerender: true });
       }
 
       // Live Supabase Sync (Homework, Teachers, Submissions)
